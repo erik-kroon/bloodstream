@@ -141,7 +141,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if !a.is_watching() { return .Failed("nothing plays.") }
             let title = bloodstream.core.Title { kind: .Series, ..a.watch[0].title.clone() }
             let both = [bloodstream.core.Episode { id: "${title.id}:1:$n", season: 1, number: n, name: "Part $n" } for n in 1..3u32]
-            let next = Coming { video: both[1].id.clone(), sources: match a.watch[0].source { .Some(s) => [s.clone()], .None => [] }, try_number: 0 }
+            let next = Coming { video: both[1].id.clone(), sources: match a.watch[0].source { .Some(from) => [from.clone()], .None => [] }, try_number: 0 }
             a.watch[0].detail = .Some(bloodstream.core.Detail { title: title.clone(), episodes: both.clone() })
             a.watch[0].title = title
             a.watch[0].video = both[0].id.clone()
@@ -224,10 +224,11 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if !a.settings.addons[i].on { a.hear(.SwitchAddon(i)) }
             .Happened("")
         }
+        "faster" => { if first { a.hear(.Choose { which: .Faster, word: if rest.is_empty() { "On" } else { rest.clone() } }) }; .Happened("Faster jumps are ${if a.settings.faster { "on" } else { "off" }}.") }
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON captions:made|english pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS faster:On|Off search:WORDS open:N title:ID play until:home|playing|both|good|there|cast|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON captions:made|english pages:closed|back close.")
     }
 }
 
@@ -249,6 +250,8 @@ priv fn rehearse_found(a: App) -> Vec<bloodstream.core.Title> {
 
 priv fn rehearse_until(a: App, what: str) -> Outcome {
     match what {
+        // The player has two releases of the film.
+        "both" => if a.is_watching() && a.watch[0].light.any({ l => l.part is .Joined }) { .Happened("Beside it: ${a.watch[0].light[0].source.name}. ${describe_watch(a)}") } else if a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].light.is_empty() { .Failed("there is only one release. ${describe_watch(a)}") } else { .Waiting }
         "home" => if a.rows.any({ r => !r.titles.is_empty() }) { .Happened("${a.rows.len()} rows. ${describe_watch(a)}") } else { .Waiting }
         "playing" => {
             if a.is_watching() && a.watch[0].stage is .Failed(why) { return .Failed(why.clone()) }
@@ -266,6 +269,8 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
         }
         "back" => if a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].stalled && a.watch[0].ahead > 0.0 { .Happened("${a.notice} ${describe_watch(a)}") } else { .Waiting }
         "there" => if a.is_watching() && !a.watch[0].going && !a.watch[0].stalled { .Happened(describe_watch(a)) } else { .Waiting }
+        // With “Faster jumps”: until the good release is seen, and not only here.
+        "good" => if a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].picture is .Some(_) && !a.watch[0].sees_light && !a.watch[0].going { .Happened(describe_watch(a)) } else { .Waiting }
         // Made subtitles: until the first of them is written down, and what the lines around the film's place say.
         "words" => {
             if !a.is_watching() { return .Failed("no film plays.") }
@@ -278,7 +283,7 @@ priv fn rehearse_until(a: App, what: str) -> Outcome {
         }
         // Friends who watch together have heard each other.
         "together" => if !a.together.is_empty() && a.together[0].friends > 0 { .Happened("${a.together[0].friends} watching along. ${describe_watch(a)}${if a.watch[0].paused { " Paused." } else { "" }}") } else { .Waiting }
-        _ => .Failed("one can wait until home, playing, there, cast, back, kept, failed, words or together.")
+        _ => .Failed("one can wait until home, playing, both, good, there, cast, back, kept, failed, words or together.")
     }
 }
 
@@ -292,7 +297,8 @@ priv fn describe_watch(a: App) -> str {
     let picture = match w.picture { .Some((x, y)) => ", pictures of ${x}×$y", .None => "" }
     let inside = match w.playable { .Some(p) => ", ${p.sounds.len()} sounds and ${p.captions.len()} subtitles inside", .None => "" }
     let ahead = if w.stage is .Playing { ", ${w.ahead.to_u64()} s ahead${if w.stalled { ", waiting" } else { "" }}" } else { "" }
-    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$picture$inside$ahead."
+    let small = if w.light.is_empty() { "" } else { ", with a small one that is ${match w.light[0].part { .Coming => "coming", .Alone => "alone", .Compared => "compared", .Joined => "joined" }}${if w.sees_light { " and seen" } else { "" }}${match w.light[0].torrent { .Some(t) => ", ${t.progress_pct.to_u64()} % of it here at ${t.download_bps / 1000} kB/s", .None => "" }}" }
+    "It is $stage at ${w.time.to_u64()} s of ${w.length.to_u64()} s, from $from$swarm$small$picture$inside$ahead."
 }
 
 priv fn Script.end_step(mut s: Script, a: App, step: str, what: str, bad: bool) needs { std.sys.Stdio } {

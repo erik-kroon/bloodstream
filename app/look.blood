@@ -55,7 +55,7 @@ pub fn sample(name: str) -> Option<App> {
             let channels = bloodstream.sources.Shown { base: base.clone(), kind: .Tv, id: "all", name: "Channels", genres: ["News", "Sport", "Culture", "Children"], searches: true }
             a.manifests.push(bloodstream.sources.Manifest { addon: a.settings.addons[a.settings.addons.len() - 1].clone(), lists: [channels.clone(), bloodstream.sources.Shown { kind: .Sports, id: "today", name: "Today", ..channels.clone() }] })
             let all: Vec<bloodstream.core.Title> = []
-            for name in ["Channel One", "City News", "The Arts", "Parliament", "Open Sport", "Children's Hour", "Weather", "World Service", "The Archive", "Night Music"] { all.push(bloodstream.core.Title { id: name.clone(), kind: .Tv, name: name.clone(), poster: "sample/$name/wide", genres: ["News"], from: base.clone() }) }
+            for channel in ["Channel One", "City News", "The Arts", "Parliament", "Open Sport", "Children's Hour", "Weather", "World Service", "The Archive", "Night Music"] { all.push(bloodstream.core.Title { id: channel.clone(), kind: .Tv, name: channel.clone(), poster: "sample/$channel/wide", genres: ["News"], from: base.clone() }) }
             a.live = .Some(Row { name: "Channels", list: channels, titles: all.clone(), load: .Here, complete: true })
             a.page = .Section(.Live)
             if name == "watching-live" {

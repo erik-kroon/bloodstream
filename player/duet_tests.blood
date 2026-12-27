@@ -1,0 +1,149 @@
+/// A light release and a good one that never play here: what each has of the film is counted, a hundredth of a second at a time.
+namespace bloodstream.player
+
+/// A film of ten minutes that both show, with a cut every five seconds.
+priv fn all_the_same() -> bloodstream.media.Lay {
+    bloodstream.media.Lay { spans: [bloodstream.media.Span { from: 0.0, to: 600.0 }], cuts: [i.to_f64() * 5.0 for i in 1..120u64], share: 1.0 }
+}
+
+/// Both players, as far as this has to know. The light one is all here. The good one has the film from where it was sent up to `good`, and
+/// `speed` seconds of film come in for it each second.
+priv struct Stage { d: Duet, film: f64, at: f64 = 0.0, good: f64 = 0.0, speed: f64, running: bool = false, now: u64 = 0, swaps: Vec<f64> = [], sends: Vec<f64> = [] }
+
+/// Lets a hundredth of a second go by.
+priv fn Stage.tick(mut s: Stage, lay: bloodstream.media.Lay) {
+    s.now += 10_000_000
+    s.film += 0.01
+    s.good = std.f64.min(s.good + s.speed * 0.01, 600.0)
+    if s.running { s.at += 0.01 }
+    let light = s.d.front == .Light
+    let step = s.d.step(lay, Seen { film: s.film, length: 600.0, ahead: (if light { 600.0 } else { s.good }) - s.film, at: s.at, has: std.f64.max((if light { s.good } else { 600.0 }) - s.at, 0.0), off: if s.running { s.at - s.film } else { 0.0 }, now: s.now })
+    match step {
+        // What is here already stays here when it is sent to a place within that.
+        .Send(to) => { s.sends.push(to); if light && (to > s.good || to < s.at) { s.good = to }; s.at = to; s.running = false }
+        .Start { .. } => { s.running = true; s.at = s.film }
+        .Swap => { s.swaps.push(s.film); s.at = s.film; s.running = false }
+        .Rest => s.running = false
+        .Stay => {}
+    }
+}
+
+priv fn Stage.go(mut s: Stage, seconds: f64) { let lay = all_the_same(); for _ in 0..(seconds * 100.0).to_u64() { s.tick(lay) } }
+
+test "the good release takes over at the first cut that it can reach, and once" {
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 10.0 }
+    s.go(30.0)
+    assert s.swaps.len() == 1 && (s.swaps[0] - 5.0).abs() < 0.02 && s.d.front == .Good
+}
+
+test "a good release that comes in slowly is waited for, and takes over once it has caught up with the film" {
+    // Its first seconds come in long after the film has passed them, and then half as fast again as it plays.
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 1.5 }
+    s.go(60.0)
+    assert s.swaps.len() == 1 && s.d.front == .Good
+    // It was not sent away from what it had already.
+    assert s.sends.len() <= 4
+}
+
+test "a good release that cannot keep up never takes over, and is sent further ahead each time" {
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 0.0 }
+    s.go(200.0)
+    assert s.swaps.is_empty() && s.sends.len() > 2 && s.sends.len() < 12
+    assert s.sends[s.sends.len() - 1] - s.sends[s.sends.len() - 2] > s.sends[1] - s.sends[0]
+}
+
+test "when the good release runs dry the light one takes over before anybody waits, and gives it back later" {
+    let s = Stage { d: Duet { front: .Good }, film: 100.0, speed: 0.0, good: 130.0 }
+    s.go(40.0)
+    assert s.swaps.len() > 0 && s.swaps[0] > 129.0 && s.swaps[0] < 129.99
+    // What the swarm did not have then comes in again.
+    s.speed = 10.0
+    s.go(60.0)
+    assert s.swaps.len() == 2 && s.d.front == .Good
+}
+
+test "the end of the film is no reason to take over" {
+    let s = Stage { d: Duet { front: .Good }, film: 580.0, speed: 0.0, good: 600.0 }
+    s.go(19.0)
+    assert s.swaps.is_empty() && s.sends.is_empty()
+}
+
+test "nothing changes hands while the film is paused or on its way, and what ran along stops" {
+    let lay = all_the_same()
+    let d = Duet { front: .Light, behind: .Runs { cut: 10.0 } }
+    assert d.step(lay, Seen { film: 10.0, runs: false, now: 1 }) == .Rest && d.step(lay, Seen { film: 10.0, runs: false, now: 2 }) == .Stay && d.front == .Light
+}
+
+test "one that does not run evenly, or has too little, does not take over" {
+    let lay = all_the_same()
+    let d = Duet { front: .Light, behind: .Runs { cut: 10.0 } }
+    assert d.step(lay, Seen { film: 10.0, has: 9.0, off: 0.2, now: 1 }) == .Rest && d.front == .Light
+    let e = Duet { front: .Light, behind: .Runs { cut: 10.0 } }
+    assert e.step(lay, Seen { film: 10.0, at: 10.0, has: 0.2, now: 1 }) == .Rest && e.front == .Light
+}
+
+test "after a jump the light release is in front, and the good one follows from where it was sent" {
+    let s = Stage { d: Duet { front: .Good }, film: 300.0, at: 300.0, good: 300.0, speed: 3.0 }
+    s.d.arrived(.Light, 300.0, 1.0, 0)
+    s.go(20.0)
+    assert s.swaps.len() == 1 && s.swaps[0] < 317.0 && s.d.front == .Good
+}
+
+test "where the two have nothing in common the one that is seen stays" {
+    let nothing = bloodstream.media.Lay {}
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 10.0 }
+    for _ in 0..1000u64 { s.tick(nothing) }
+    assert s.swaps.is_empty() && s.sends.is_empty()
+}
+
+test "one that still waits for its first bytes is left alone, since to be sent elsewhere is to begin anew" {
+    let lay = all_the_same()
+    let d = Duet { front: .Light }
+    d.arrived(.Light, 300.0, 1.0, 0)
+    // It is still where it was before the jump, for twelve seconds.
+    for i in 0..120u64 { assert d.step(lay, Seen { film: 300.0 + i.to_f64() / 10.0, length: 600.0, at: 12.5, now: i * 100_000_000 }) == .Stay }
+    assert d.behind is .Sent { place, .. } && place == 300.0
+}
+
+test "in a long shot the good release does not wait for its end" {
+    let one_shot = bloodstream.media.Lay { spans: [bloodstream.media.Span { from: 0.0, to: 600.0 }], cuts: [90.0], share: 1.0 }
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 10.0 }
+    for _ in 0..2000u64 { s.tick(one_shot) }
+    assert s.swaps.len() == 1 && s.swaps[0] < 8.0
+}
+
+test "after a jump to what is not here, the good release goes where the film will be, by how long it took before" {
+    let lay = all_the_same()
+    let d = Duet { front: .Light }
+    // It was sent, and had enough after ten seconds.
+    assert d.step(lay, Seen { film: 101.0, length: 600.0, now: 0 }) is .Send(_)
+    let place = match d.behind { .Sent { place, .. } => place, _ => 0.0 }
+    let _ = d.step(lay, Seen { film: 111.0, length: 600.0, at: place, has: 60.0, now: 10_000_000_000 })
+    d.arrived(.Light, 300.0, 0.0, 20_000_000_000)
+    let .Send(to) = d.step(lay, Seen { film: 300.5, length: 600.0, at: 50.0, now: 20_500_000_000 }) else { fail NotFound {} }
+    assert to > 311.0 && to < 320.0
+}
+
+test "the light release goes first until it has enough, then the good one does, and the light one again for the jumps to come" {
+    // Just opened, and then with more and more.
+    let first: First = .Nobody
+    let said: Vec<First> = []
+    for ahead in [0.0f64, 3.0, 11.0, 13.0, 9.0, 6.0, 11.0, 12.5] { first = first_of(.Light, ahead, ahead == 0.0, first); said.push(first) }
+    assert said == [.LightAlone, .Light, .Light, .Good, .Good, .Light, .Light, .Good]
+    // The good one is seen, fills up, and lives on that for a while.
+    let then: Vec<First> = []
+    first = .Good
+    for ahead in [2.0f64, 9.0, 24.0, 26.0, 20.0, 17.0, 20.0, 25.0] { first = first_of(.Good, ahead, false, first); then.push(first) }
+    assert then == [.Good, .Good, .Good, .Light, .Light, .Good, .Good, .Light]
+    // After a jump there is nothing but the light one until a picture is there, whoever was seen before.
+    assert first_of(.Good, 3.0, true, .Good) == .LightAlone && first_of(.Light, 30.0, true, .Good) == .LightAlone
+}
+
+test "where the pictures of the light release are ahead, the good one is seen only once it shows the new scene too" {
+    // One picture of 24 a second.
+    let lay = all_the_same()
+    lay.ahead = 0.0417
+    let s = Stage { d: Duet { front: .Light }, film: 1.0, speed: 10.0 }
+    for _ in 0..3000u64 { s.tick(lay) }
+    assert s.swaps.len() == 1 && s.swaps[0] > 5.0417 && s.swaps[0] < 5.08
+}

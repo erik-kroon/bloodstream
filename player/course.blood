@@ -4,7 +4,6 @@
 namespace bloodstream.player
 
 /// Every time that is passed in here is of one clock, in nanoseconds. Places are seconds of the film.
-@derive(Copy)
 struct Course {
     /// Where the person wants to be. None when the film is there.
     goal: Option<f64> = .None
@@ -93,7 +92,20 @@ fn Course.saw(mut c: Course, time: f64) -> bool {
 
 /// What to do about a place whose picture does not come.
 @derive(Copy, Eq, Show)
-enum Lack { Wait, LookAgain, GoOn }
+enum Lack {
+    Wait
+    LookAgain
+    /// It has to be sent a picture further on: where it is, there may be none.
+    Nudge
+    GoOn
+}
+
+/// Files write their times in thousandths of a second. So a scene that begins at 820 can be said to begin at 820.001, and whoever is sent to
+/// 820 is sent before its first picture, into a part of the film that has none for that moment. Every jump goes this much further, which is a
+/// tenth of a picture.
+const HAIR: f64 = 0.004
+/// How much further a place is tried that shows nothing: a little more than a picture.
+const A_PICTURE: f64 = 0.05
 
 /// Asked now and then on the way, with whether the film of the place it was sent to is here. A film that is still being fetched is
 /// waited for, however long that takes: it must never be heard before it is seen.
@@ -109,7 +121,7 @@ fn Course.lacks(mut c: Course, is_here: bool, now: u64) -> Lack {
     if now - c.looked < LOST_NS << std.num.min(c.looks, MOST_DOUBLINGS).to_u64() { return .Wait }
     c.looked = now
     c.looks += 1
-    .LookAgain
+    if c.looks == 2 { .Nudge } else { .LookAgain }
 }
 
 /// How many seconds of the film have to be here before it plays. macOS guesses from how fast they came whether they will last, and

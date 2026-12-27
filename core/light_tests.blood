@@ -1,0 +1,43 @@
+/// Which small release goes with a good one.
+namespace bloodstream.core
+
+priv fn shared_by(name: str, letter: str, gigabytes: f64, seeders: u32) -> Source {
+    let hash: str = ""
+    for _ in 0..40u64 { hash.push(letter) }
+    Source { name: name.clone(), hash, seeders: .Some(seeders), bytes: (gigabytes * 1e9).to_u64(), facts: Facts.from_name(name) }
+}
+
+priv fn two_hours() -> Wants { Wants { seconds: 7200.0, speed: 6_000_000.0 } }
+
+priv fn name_of(s: Option<Source>) -> str { match s { .Some(x) => x.name.clone(), .None => "" } }
+
+test "a good release gets a small one that many people have, and rather in 720p than in 480p" {
+    let good = shared_by("Film 2010 2160p BluRay x265", "a", 24.0, 90)
+    let all = [good.clone(), shared_by("Film 2010 1080p BluRay x264", "b", 9.0, 400), shared_by("Film 2010 720p BluRay x264", "c", 0.9, 300), shared_by("Film 2010 480p WEB x264", "d", 0.6, 500)]
+    assert name_of(two_hours().light_for(good, all)) == "Film 2010 720p BluRay x264"
+}
+
+test "there is none when nothing is much smaller, or when the good one is small itself" {
+    let good = shared_by("Film 2010 1080p BluRay x264", "a", 2.0, 90)
+    assert two_hours().light_for(good, [good.clone(), shared_by("Film 2010 720p BluRay x264", "b", 0.9, 300)]) is .None
+    // Much smaller than a very large one, and still not light.
+    let vast = shared_by("Film 2010 2160p Remux", "c", 70.0, 90)
+    assert two_hours().light_for(vast, [shared_by("Film 2010 1080p BluRay x264", "d", 12.0, 300)]) is .None
+    assert two_hours().light_for(good, []) is .None
+}
+
+test "one that would change what is heard, that hardly anybody has, or that was filmed in a cinema is not taken" {
+    let good = shared_by("Film 2010 2160p BluRay x265", "a", 24.0, 90)
+    let all = [shared_by("Film 2010 FRENCH 720p BluRay x264", "b", 0.9, 900), shared_by("Film 2010 720p BluRay x264", "c", 0.9, 3), shared_by("Film 2010 HDCAM 720p x264", "d", 0.9, 900)]
+    assert two_hours().light_for(good, all) is .None
+    // Nor one that failed before.
+    let small = shared_by("Film 2010 720p BluRay x264", "e", 0.9, 300)
+    let wants = Wants { failed: [small.key()], ..two_hours() }
+    assert wants.light_for(good, [small.clone()]) is .None && two_hours().light_for(good, [small]) is .Some(_)
+}
+
+test "a film in high dynamic range, or from an address, gets none" {
+    let small = [shared_by("Film 2010 720p BluRay x264", "e", 0.9, 300)]
+    assert two_hours().light_for(shared_by("Film 2010 2160p BluRay x265 HDR", "a", 24.0, 90), small) is .None
+    assert two_hours().light_for(Source { name: "Film", url: "https://film", bytes: 24_000_000_000 }, small) is .None
+}

@@ -1,6 +1,6 @@
 /// Programs for whoever works on Bloodstream.
 Package {
     name: "bloodstream.tools"
-    caps: [.Fs, .Stdio, .Env]
-    deps: [Dep { name: "bloodstream.media" }, Dep { name: "bloodstream.sound", allow_ffi: true }]
+    caps: [.Clock, .Fs, .Stdio, .Env]
+    deps: [Dep { name: "bloodstream.core" }, Dep { name: "bloodstream.sources", caps: [.Fs, .Clock], allow_ffi: true }, Dep { name: "bloodstream.media" }, Dep { name: "bloodstream.sound", allow_ffi: true }]
 }

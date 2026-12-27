@@ -1,0 +1,227 @@
+/// A film with a light release beside it, from Play to the change, and everything that can go wrong on the way.
+namespace bloodstream
+
+priv fn sized(name: str, letter: str, gigabytes: u64, seeders: u32) -> bloodstream.core.Source { bloodstream.core.Source { bytes: gigabytes * 100_000_000, seeders: .Some(seeders), ..source(name, letter) } }
+
+/// What an add-on has of a film: a good release, another good one, and a small one. Sizes in tenths of a gigabyte.
+priv fn releases() -> Vec<bloodstream.core.Source> { [sized("Film 1080p x264", "a", 100, 200), sized("Film 1080p WEB x264", "b", 90, 60), sized("Film 720p x264", "c", 9, 300)] }
+
+/// Somebody pressed Play, with “Faster jumps” on, and the sources came.
+priv fn pressed(faster: bool) -> App {
+    let a = started()
+    a.settings.faster = faster
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: releases() })
+    a
+}
+
+priv fn good_film() -> bloodstream.relay.Playable { bloodstream.relay.Playable { key: "good", url: "http://good", length: 6000.0, captions: [bloodstream.relay.Choice { number: 7, language: "eng" }] } }
+priv fn small_film() -> bloodstream.relay.Playable { bloodstream.relay.Playable { key: "small", url: "http://small", length: 6010.0, captions: [bloodstream.relay.Choice { number: 2, language: "eng" }] } }
+
+/// The light release shows everything ten seconds later.
+priv fn ten_later() -> bloodstream.media.Lay { bloodstream.media.Lay { spans: [bloodstream.media.Span { from: 0.0, to: 6000.0, later: 10.0 }], share: 1.0 } }
+
+priv fn light_came(mut a: App) { a.land(.Light { try_number: a.watch[0].try_number, file: 1, film: .Ok(small_film()) }) }
+priv fn good_came(mut a: App) { a.land(.Opened { try_number: a.watch[0].try_number, file: 4, film: .Ok(good_film()) }) }
+
+test "with it off nothing else is fetched, and with it on the small release is too" {
+    let off = pressed(false)
+    assert opened(off.jobs) is .Some((name, _)) && name == "Film 1080p x264" && !off.jobs.any({ j => j is .OpenLight { .. } }) && off.light_hash().is_empty()
+    let on = pressed(true)
+    assert opened(on.jobs) is .Some((name, _)) && name == "Film 1080p x264"
+    assert on.jobs.any({ j => j is .OpenLight { source, .. } && source.name == "Film 720p x264" }) && on.light_hash() == releases()[2].hash
+}
+
+test "the small release is seen first, and the good one joins it where both show the same" {
+    let a = pressed(true)
+    light_came(mut a)
+    assert a.watch[0].stage == .Playing && last_order(a) == .Some(.OpenLight { url: "http://small", start: 0.0 }) && a.sees_only_light()
+    // What goes to a television now is what is seen.
+    assert a.seen_source() is .Some(s) && s.hash == releases()[2].hash && a.watch[0].file == 1
+    a.watch[0].time = 30.0
+    good_came(mut a)
+    let both = Pair { good: (releases()[0].hash.clone(), 4), light: (releases()[2].hash.clone(), 1), now: 30.0 }
+    assert a.jobs.any({ j => j is .Compare { pair, .. } && pair == both })
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    assert last_order(a) is .Some(.Pair { url, light, .. }) && url == "http://good" && !light && a.watch[0].stage == .Playing
+    // From here on it is the good one for everybody, on its clock.
+    assert !a.sees_only_light() && a.watch[0].file == 4 && a.watch[0].length == 6000.0 && a.watch[0].time == 20.0 && a.watch[0].captions == .Inside(7)
+    assert a.watch[0].source is .Some(s) && s.name == "Film 1080p x264"
+}
+
+test "when the good release is there first it is seen at once, and the small one joins it for the jumps" {
+    let a = pressed(true)
+    good_came(mut a)
+    assert last_order(a) == .Some(.Open { url: "http://good", start: 0.0 })
+    light_came(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    assert last_order(a) is .Some(.Pair { url, light, .. }) && url == "http://small" && light && a.watch[0].captions == .Inside(7)
+}
+
+test "two that are not the same film do not join: the good one plays from there, as it always did" {
+    let a = pressed(true)
+    light_came(mut a)
+    a.watch[0].time = 41.0
+    a.watch[0].paused = true
+    good_came(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .None })
+    assert a.orders.contains(.Open { url: "http://good", start: 41.0 }) && last_order(a) == .Some(.Pause) && a.light_hash().is_empty()
+}
+
+test "whoever goes on in the middle comes to the right place, also when the small release has that elsewhere" {
+    let a = started()
+    a.settings.faster = true
+    a.library.note(film(), bloodstream.core.Watch { video: FILM, position: 3000.0, length: 6000.0, at: a.wall })
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: releases() })
+    light_came(mut a)
+    assert last_order(a) == .Some(.OpenLight { url: "http://small", start: a.watch[0].start }) && a.watch[0].start > 2900.0
+    a.watch[0].time = 3000.0
+    good_came(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    assert last_order(a) == .Some(.Seek(3000.0)) && a.watch[0].time == 3000.0
+}
+
+test "a small release that will not do changes nothing, and nobody hears of it" {
+    let a = pressed(true)
+    a.land(.Light { try_number: a.watch[0].try_number, file: 0, film: .Err(.Format) })
+    assert a.watch[0].stage == .Opening && a.light_hash().is_empty() && a.notice.is_empty()
+    good_came(mut a)
+    assert last_order(a) == .Some(.Open { url: "http://good", start: 0.0 })
+}
+
+test "a small release that stops playing gives way to the good one, whether that is there or still comes" {
+    let a = pressed(true)
+    light_came(mut a)
+    a.follow(.Failed("-11800"), 12.0, 6010.0)
+    assert a.watch[0].stage == .Opening && a.watch[0].start == 0.0 && last_order(a) == .Some(.Close) && a.watch[0].failed.is_empty()
+    good_came(mut a)
+    assert last_order(a) is .Some(.Open { url, .. }) && url == "http://good"
+    let b = pressed(true)
+    light_came(mut b)
+    b.watch[0].time = 25.0
+    good_came(mut b)
+    b.follow(.Failed("-11800"), 25.0, 6010.0)
+    assert b.watch[0].stage == .Playing && last_order(b) == .Some(.Open { url: "http://good", start: 25.0 }) && b.light_hash().is_empty()
+}
+
+test "when the good release fails the next one is tried while the film goes on, and the small one stays when none is left" {
+    let a = pressed(true)
+    light_came(mut a)
+    let before = a.orders.len()
+    let _ = taken(mut a)
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Away) })
+    assert opened(taken(mut a)) is .Some((name, n)) && name == "Film 1080p WEB x264" && n == a.watch[0].try_number
+    assert a.watch[0].stage == .Playing && a.orders.len() == before && a.sees_only_light()
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Damaged) })
+    assert a.watch[0].stage == .Playing && a.orders.len() == before && a.light_hash().is_empty()
+    assert a.watch[0].source is .Some(s) && s.name == "Film 720p x264" && a.notice.contains("smaller one")
+}
+
+test "whoever chooses a sound, sends the film to a television or closes it has no small release left" {
+    let a = pressed(true)
+    a.open_with(releases()[0], .Some(3))
+    assert a.light_hash().is_empty() && !a.watch.is_empty()
+    let b = pressed(true)
+    light_came(mut b)
+    b.hear(.CloseFilm)
+    assert b.light_hash().is_empty()
+    // And an answer that comes after that finds nobody.
+    b.land(.Compared { try_number: 1, lay: .Some(ten_later()) })
+    b.land(.Light { try_number: 1, file: 0, film: .Ok(small_film()) })
+    assert b.watch.is_empty()
+}
+
+test "both torrents are fetched, and what the line carries is counted for both" {
+    let a = pressed(true)
+    light_came(mut a)
+    let (good, small) = (releases()[0].hash.clone(), releases()[2].hash.clone())
+    a.jobs = []
+    a.hear(.Second)
+    assert a.jobs.any({ j => j is .Status { hash, .. } && hash == good }) && a.jobs.any({ j => j is .Status { hash, .. } && hash == small })
+    let n = a.watch[0].try_number
+    a.land(.Status { try_number: n, torrent: bloodstream.engine.Torrent { info_hash: small.clone(), download_bps: 300_000 } })
+    a.land(.Status { try_number: n, torrent: bloodstream.engine.Torrent { info_hash: good.clone(), download_bps: 700_000 } })
+    assert a.watch[0].speeds == [1_000_000] && a.watch[0].torrent.clone() is .Some(t) && t.info_hash == good
+}
+
+/// The same film, whose file says that it is in `language`.
+priv fn spoken(move p: bloodstream.relay.Playable, language: str) -> bloodstream.relay.Playable { bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 2, language: language.clone() }], sound: 2, listens: true, ..p } }
+
+test "friends hear nothing of the times of the small release, and a party begins once the good one is there" {
+    let a = pressed(true)
+    light_came(mut a)
+    a.watch[0].time = 30.0
+    assert !a.can_gather()
+    a.hear(.Together)
+    assert a.notice.contains("still on its way") && a.together.is_empty()
+    good_came(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    a.gather("00112233445566778899aabbccddeeff", 1)
+    a.now += 3_000_000_000
+    let _ = taken(mut a)
+    a.now += 3_000_000_000
+    a.tend_together()
+    let friend = bloodstream.core.Party.new("00112233445566778899aabbccddeeff", 2)
+    let said: Vec<f64> = []
+    for j in taken(mut a) { if j is .TogetherSay { says, .. } && friend.read(says) is .Some(s) { said.push(s.now_at) } }
+    assert !said.is_empty() && said.all({ t => (t - 20.0).abs() < 1.0 })
+}
+
+test "whoever keeps the film while the small release is seen keeps the good one, with a file of its own torrent" {
+    let a = pressed(true)
+    light_came(mut a)
+    a.hear(.Keep { title: film(), video: FILM })
+    assert a.library.kept[0].hash == releases()[0].hash && a.library.kept[0].file == releases()[0].file
+    let b = pressed(true)
+    light_came(mut b)
+    good_came(mut b)
+    b.hear(.Keep { title: film(), video: FILM })
+    assert b.library.kept[0].hash == releases()[0].hash && b.library.kept[0].file == .Some(4)
+}
+
+test "subtitles that were made of the small release are made anew when the good one joins, from where the film is" {
+    let a = pressed(true)
+    a.land(.Light { try_number: a.watch[0].try_number, file: 1, film: .Ok(spoken(move small_film(), "eng")) })
+    a.watch[0].captions = .Made(.Same)
+    a.watch[0].making = Making { round: 1, from: 0.0, until: 90.0 }
+    a.watch[0].lines = [bloodstream.media.Line { from: 40.0, to: 42.0, text: "Hello" }]
+    a.watch[0].time = 30.0
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 4, film: .Ok(spoken(move good_film(), "eng")) })
+    let _ = taken(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    a.listen_on()
+    assert a.watch[0].time == 20.0 && a.watch[0].lines.is_empty() && a.watch[0].captions is .Made(_)
+    assert taken(mut a).any({ j => j is .Listen { key, at, .. } && key == "good" && at == 20.0 })
+}
+
+test "a small release in another language is not shown before the good one is known, and joins it only when that speaks the same" {
+    for (good, joins) in [("eng", false), ("ita", true), ("it", true), ("und", true)] {
+        let a = pressed(true)
+        a.land(.Light { try_number: a.watch[0].try_number, file: 1, film: .Ok(spoken(move small_film(), "ita")) })
+        assert a.watch[0].stage is .Opening && !a.sees_only_light()
+        a.land(.Opened { try_number: a.watch[0].try_number, file: 4, film: .Ok(spoken(move good_film(), good)) })
+        assert a.watch[0].stage == .Playing && last_order(a) == .Some(.Open { url: "http://good", start: 0.0 })
+        assert a.jobs.any({ j => j is .Compare { .. } }) == joins && a.light_hash().is_empty() != joins
+    }
+}
+
+test "one whose file says nothing of its language is shown, and gives way at once when the good one speaks another than it" {
+    let a = pressed(true)
+    a.land(.Light { try_number: a.watch[0].try_number, file: 1, film: .Ok(spoken(move small_film(), "und")) })
+    assert a.sees_only_light()
+    let b = pressed(true)
+    b.land(.Light { try_number: b.watch[0].try_number, file: 1, film: .Ok(spoken(move small_film(), "eng")) })
+    b.watch[0].time = 30.0
+    b.land(.Opened { try_number: b.watch[0].try_number, file: 4, film: .Ok(spoken(move good_film(), "ita")) })
+    assert last_order(b) == .Some(.Open { url: "http://good", start: 30.0 }) && b.light_hash().is_empty() && b.watch[0].file == 4
+}
+
+test "the small window keeps the shape of the good release while the small one is seen again" {
+    let a = pressed(true)
+    light_came(mut a)
+    assert a.saw_picture((1280, 546), false) && (a.float_shape() - 2.344).abs() < 0.01
+    assert a.saw_picture((1920, 1080), false) && (a.float_shape() - 1.778).abs() < 0.01
+    assert a.saw_picture((1280, 546), true) && (a.float_shape() - 1.778).abs() < 0.01 && a.watch[0].picture == .Some((1280, 546))
+    assert !a.saw_picture((1280, 546), true)
+}

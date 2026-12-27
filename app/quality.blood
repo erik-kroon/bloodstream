@@ -91,12 +91,8 @@ pub fn App.go_back_to_playing(mut a: App) -> bool {
     true
 }
 
-/// A picture of the film, which has another size than the one before. It tells the quality better than any name.
-pub fn App.saw_picture(mut a: App, size: (u64, u64)) {
-    if !a.is_watching() { return }
-    a.watch[0].picture = .Some(size)
-    if a.watch[0].inside_now().is_empty() { a.learn_quality(bloodstream.core.Quality.of_size(size.0, size.1)) }
-}
+/// A picture of the film has another size than the one before. It tells the quality better than any name.
+pub fn App.learn_from_picture(mut a: App, size: (u64, u64)) { if a.watch[0].inside_now().is_empty() { a.learn_quality(bloodstream.core.Quality.of_size(size.0, size.1)) } }
 
 /// The player has read which sizes of the film are inside the address. The one that was asked for before is asked for here too.
 pub fn App.take_inside(mut a: App, move sizes: Vec<(u64, u64)>) {

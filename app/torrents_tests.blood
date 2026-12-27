@@ -130,11 +130,11 @@ test "the window and the jobs tell what is wanted, with the sources as they were
     let h = Hands.open()
     let begun = bloodstream.core.Source { name: "A", hash: "a", trackers: ["udp://tracker.example:1337"] }
     h.know(begun)
-    h.tell(3, "a")
+    h.tell(3, "a", "")
     h.fetch_ahead(4, "b")
     let w = h.wanted()
     assert w.playing == .Some(begun) && w.next is .Some(n) && n.hash == "b" && n.trackers.is_empty()
-    h.tell(0, "")
+    h.tell(0, "", "")
     assert h.wanted().playing is .None
     h.ask_room(5_000)
     h.ask_empty()

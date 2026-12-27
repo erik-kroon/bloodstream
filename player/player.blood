@@ -36,7 +36,32 @@ pub struct Picture {
 pub struct Tracks { pub sound: Option<u64> = .None, pub words: Option<u64> = .None, pub later: f64 = 0.0, pub drawn: bool = false }
 
 /// One of the two has one, and the other has none: what is in an `Option` cannot be changed where it is.
-pub struct Player { priv mac: Vec<MacPlayer> = [], priv mpv: Vec<MpvPlayer> = [] }
+/// On a Mac there can be a second one, with another release of the film: see `pair.blood`.
+pub struct Player { priv mac: Vec<MacPlayer> = [], priv mpv: Vec<MpvPlayer> = [], priv pair: Vec<Pair> = [], priv volume: f64 = 1.0, priv muted: bool = false, priv expects: bool = false, priv first: First = .Nobody }
+
+/// Adds another release of the film that plays. One of the two is `light`: small, and soon there. The other is the good one, which is seen
+/// wherever it is here, and `lay` says where they show the same. From then on every time is one of the good release. False where that
+/// is not done, as on Linux.
+pub fn Player.join(mut p: Player, url: str, lay: bloodstream.media.Lay, light: bool) -> bool needs { Native } { if std.os.target() is .MacOs { p.pair_up(url, lay, light) } else { false } }
+
+/// Tells a film that has just been opened that it is a light release, and that the good one will join it: it takes no more of the line than
+/// it needs until then.
+pub fn Player.expect_other(mut p: Player) needs { Native } { if std.os.target() is .MacOs { p.expects = true; p.mac[0].be_light() } }
+
+/// Which of the two releases has to be fetched first from now on, when that is another one than a moment ago, or when `anew` asks for it
+/// whatever it was. It changes with every jump, and as soon as one of them has enough, so ask often, and have the engine do so.
+pub fn Player.goes_first(mut p: Player, anew: bool) -> Option<First> needs { Native } {
+    if !(std.os.target() is .MacOs) || p.pair.is_empty() && !p.expects { return .None }
+    let was = p.first
+    p.first = p.who_first()
+    if anew || p.first != was { .Some(p.first) } else { .None }
+}
+
+/// Whether the light release is seen now, and how often one took over from the other.
+pub fn Player.shows_light(p: Player) -> bool { !p.pair.is_empty() && p.pair[0].duet.front == .Light }
+/// What each of the two does, for whoever wants to know why one does not take over.
+pub fn Player.words(p: Player) -> str needs { Native } { if std.os.target() is .MacOs { p.pair_words() } else { "alone" } }
+pub fn Player.changes(p: Player) -> u64 { if p.pair.is_empty() { 0 } else { p.pair[0].changes } }
 
 /// Opens what is at `url`, and plays it from `start` seconds on. `extra` is what has to be said to its server besides, as names and values.
 pub fn Player.open(url: str, start: f64, extra: [(str, str)] = []) -> Option<Player> needs { Native } {
@@ -50,23 +75,28 @@ pub fn Player.open(url: str, start: f64, extra: [(str, str)] = []) -> Option<Pla
 }
 
 /// Lets go of the film and of all that belongs to it.
-pub fn Player.close(mut p: Player) needs { Native } { if std.os.target() is .MacOs { p.mac[0].close() } else { p.mpv[0].close() } }
+pub fn Player.close(mut p: Player) needs { Native } { if std.os.target() is .MacOs { for one in mut p.mac { one.close() } } else { p.mpv[0].close() } }
 
 pub fn Player.state(p: Player) -> State needs { Native } { if std.os.target() is .MacOs { p.mac[0].state() } else { p.mpv[0].state() } }
 
 /// Goes on with what could not be done before it was known what the film is. Call it now and then.
-pub fn Player.tend(mut p: Player) needs { Native } { if std.os.target() is .MacOs { p.mac[0].tend() } else { p.mpv[0].tend() } }
+pub fn Player.tend(mut p: Player) needs { Native } { if std.os.target() is .MacOs { if p.pair.is_empty() { p.mac[0].tend() } else { p.tend_pair() } } else { p.mpv[0].tend() } }
 
-pub fn Player.play(mut p: Player) needs { Native } { if std.os.target() is .MacOs { p.mac[0].play() } else { p.mpv[0].play() } }
-pub fn Player.pause(mut p: Player) needs { Native } { if std.os.target() is .MacOs { p.mac[0].pause() } else { p.mpv[0].pause() } }
+pub fn Player.play(mut p: Player) needs { Native } {
+    if !(std.os.target() is .MacOs) { p.mpv[0].play(); return }
+    // On the way to another place it is not known yet which of the two will be seen.
+    let both = !p.pair.is_empty() && p.pair[0].race is .Some(_)
+    for i in 0..(if both { p.mac.len() } else { 1 }) { p.mac[i].play() }
+}
+pub fn Player.pause(mut p: Player) needs { Native } { if std.os.target() is .MacOs { for one in mut p.mac { one.pause() } } else { p.mpv[0].pause() } }
 pub fn Player.is_wanted(p: Player) -> bool { if std.os.target() is .MacOs { p.mac[0].is_wanted() } else { p.mpv[0].is_wanted() } }
 
 /// Jumps to `to` seconds. The sound stops now, and begins again together
 /// with the first picture of the new place.
-pub fn Player.seek(mut p: Player, to: f64) needs { Native } { if std.os.target() is .MacOs { p.mac[0].seek(to) } else { p.mpv[0].head_for(to, false) } }
+pub fn Player.seek(mut p: Player, to: f64) needs { Native } { if std.os.target() is .MacOs { if p.pair.is_empty() { p.mac[0].seek(to) } else { p.head_both(to, false) } } else { p.mpv[0].head_for(to, false) } }
 
 /// Shows what is at `to` seconds while somebody holds the bar there, and does not play until `seek` says where they let go.
-pub fn Player.look(mut p: Player, to: f64) needs { Native } { if std.os.target() is .MacOs { p.mac[0].look(to) } else { p.mpv[0].head_for(to, true) } }
+pub fn Player.look(mut p: Player, to: f64) needs { Native } { if std.os.target() is .MacOs { if p.pair.is_empty() { p.mac[0].look(to) } else { p.head_both(to, true) } } else { p.mpv[0].head_for(to, true) } }
 
 /// The sizes of the picture that are inside the address, if there are several to choose from. It says them once, when it knows them. On
 /// Linux nobody asks mpv yet.
@@ -76,23 +106,23 @@ pub fn Player.sizes(mut p: Player) -> Option<Vec<(u64, u64)>> needs { Native } {
 pub fn Player.limit(mut p: Player, size: Option<(u64, u64)>) needs { Native } { if std.os.target() is .MacOs { p.mac[0].limit(size) } }
 
 /// Whether it is on its way to another place, and no picture of that is there yet.
-pub fn Player.is_going(p: Player) -> bool { if std.os.target() is .MacOs { p.mac[0].is_going() } else { p.mpv[0].is_going() } }
+pub fn Player.is_going(p: Player) -> bool { if std.os.target() is .MacOs { p.mac[0].is_going() || !p.pair.is_empty() && p.pair[0].race is .Some(_) } else { p.mpv[0].is_going() } }
 
 /// Where it is, in seconds. While it is on its way, that is where it is going, so that the next jump counts from there.
-pub fn Player.time(p: Player) -> f64 needs { Native } { if std.os.target() is .MacOs { p.mac[0].time() } else { p.mpv[0].time() } }
+pub fn Player.time(p: Player) -> f64 needs { Native } { if std.os.target() is .MacOs { p.pair_time() } else { p.mpv[0].time() } }
 
 /// The time that the sound and the pictures follow, wherever the film is going.
 pub fn Player.clock(p: Player) -> f64 needs { Native } { if std.os.target() is .MacOs { p.mac[0].clock() } else { p.mpv[0].clock() } }
 
 /// How long the film is, in seconds, or 0 while nobody knows.
-pub fn Player.length(p: Player) -> f64 needs { Native } { if std.os.target() is .MacOs { p.mac[0].length() } else { p.mpv[0].length() } }
+pub fn Player.length(p: Player) -> f64 needs { Native } { if std.os.target() is .MacOs { p.pair_length() } else { p.mpv[0].length() } }
 
 /// From 0 to 1.
-pub fn Player.set_volume(p: Player, volume: f64) needs { Native } { if std.os.target() is .MacOs { p.mac[0].set_volume(volume) } else { p.mpv[0].set_volume(volume) } }
-pub fn Player.set_muted(p: Player, on: bool) needs { Native } { if std.os.target() is .MacOs { p.mac[0].set_muted(on) } else { p.mpv[0].set_muted(on) } }
+pub fn Player.set_volume(mut p: Player, volume: f64) needs { Native } { p.volume = volume; if std.os.target() is .MacOs { p.level() } else { p.mpv[0].set_volume(volume) } }
+pub fn Player.set_muted(mut p: Player, on: bool) needs { Native } { p.muted = on; if std.os.target() is .MacOs { p.level() } else { p.mpv[0].set_muted(on) } }
 
 /// The picture to show now, if there is a new one.
-pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Native } { if std.os.target() is .MacOs { p.mac[0].picture() } else { p.mpv[0].picture() } }
+pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Native } { if std.os.target() is .MacOs { if p.pair.is_empty() { p.mac[0].picture() } else { p.pair_picture() } } else { p.mpv[0].picture() } }
 
 /// Hands the last picture to `f`, four bytes for each pixel: red, green, blue, and 255. Only on Linux, where it is in memory.
 pub fn Player.with_pixels(p: Player, f: ([u8]) -> ()) { if p.mpv.len() > 0 { f(p.mpv[0].pixels) } }
@@ -114,6 +144,8 @@ pub fn Player.renewals(p: Player) -> u64 { if std.os.target() is .MacOs { p.mac[
 
 /// The `AVPlayer`, for whoever shows it on a layer. Nothing on Linux.
 pub fn Player.raw(p: Player) -> Option<mackit.base.Ref> { if p.mac.is_empty() { .None } else { .Some(p.mac[0].raw()) } }
+/// The one with the other release, which is not seen now.
+pub fn Player.raw_behind(p: Player) -> Option<mackit.base.Ref> { if p.mac.len() < 2 { .None } else { .Some(p.mac[1].raw()) } }
 
 /// Lets macOS do for `seconds` what it does on the main thread, which a player needs to get on. The app's window does this
 /// all along; a program without one, such as `tools/stream`, calls this instead.

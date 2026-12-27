@@ -1,0 +1,77 @@
+/// Two sounds that are the same, or not, a little apart and not as loud.
+namespace bloodstream.sound
+
+@derive(Copy)
+priv struct Noise { state: u64 }
+priv fn Noise.next(mut n: Noise) -> f32 { n.state = n.state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (n.state >> 40).to_f32() / 8_388_608.0 - 1.0 }
+
+/// Something like a film: noise that is dull and changes in loudness.
+priv fn scene(seed: u64, count: u64) -> Vec<f32> {
+    let n = Noise { state: seed }
+    let out: Vec<f32> = Vec.with_capacity(count)
+    let low: f32 = 0.0
+    for i in 0..count { low += (n.next() - low) * 0.08; out.push(low * (0.4 + 0.3 * ((i / 9000) % 3).to_f32())) }
+    out
+}
+
+test "two releases of one moment are found to be so far apart, and one of them so much louder" {
+    let all = scene(5, 48_000 * 5)
+    let reach: u64 = 12_000
+    // The second has the same 2,055 samples later, half as loud, with noise of its own.
+    let own = Noise { state: 77 }
+    let a = all.view_of()[20_000..20_000 + 48_000 * 3].to_vec()
+    let b: Vec<f32> = [all[i] * 0.5 + own.next() * 0.01 for i in 20_000 - reach - 2_055..20_000 + 48_000 * 3 + reach - 2_055]
+    let .Same(x) = compare(a, b, reach, [1.0]) else { fail NotFound {} }
+    assert (x.later - 2_055.0 / 48_000.0).abs() < 0.0001 && x.louder > 0.48 && x.louder < 0.54
+}
+
+test "nothing is said of two moments that are not the same, or of silence" {
+    let reach: u64 = 12_000
+    assert compare(scene(6, 48_000 * 3), scene(7, 48_000 * 3 + 2 * reach), reach, NEAR_SPEEDS) is .Other
+    assert compare(Vec.filled<f32>(48_000 * 3, 0.0), Vec.filled<f32>(48_000 * 3 + 2 * reach, 0.0), reach, NEAR_SPEEDS) is .Unsaid
+    assert compare([], [], reach, NEAR_SPEEDS) is .Unsaid && compare(scene(6, 100), scene(6, 48_000), reach, NEAR_SPEEDS) is .Unsaid
+}
+
+test "the moment that is compared is the same on the clock of both, wherever what was heard of each begins" {
+    let all = scene(8, 48_000 * 8)
+    let a = Ear { samples: all.view_of()[48_000..].to_vec(), begins_ns: 11_000_000_000 }
+    let b = Ear { samples: all.view_of()[24_000..].to_vec(), begins_ns: 10_500_000_000 }
+    let .Same(x) = beside(a, b, (12.0, 4.0), 0.25, NEAR_SPEEDS) else { fail NotFound {} }
+    assert x.later.abs() < 0.00003 && (x.louder - 1.0).abs() < 0.001
+    // Before what was heard of one of them there is nothing to compare.
+    assert beside(a, b, (10.8, 4.0), 0.25, [1.0]) is .Unsaid && beside(a, b, (16.0, 4.0), 0.25, [1.0]) is .Unsaid
+}
+
+test "a release whose file says the wrong speed is heard to run a thousandth faster or slower, and from where on" {
+    let reach: u64 = 9_600
+    for (faster, seed) in [(1.0f64, 21u64), (1.001, 22), (0.999000999, 23)] {
+        let all = scene(seed, 48_000 * 6)
+        let a = all.view_of()[20_000..20_000 + 48_000 * 4].to_vec()
+        // The same, 1200 samples late and that much faster: what is at `t` of `a` is at `1200 + t * faster` of this one.
+        let b: Vec<f32> = [between(all, 20_000.0 + (i.to_f64() - reach.to_f64() - 1_200.0) / faster) for i in 0..48_000 * 4 + 2 * reach]
+        let .Same(x) = compare(a, b, reach, NEAR_SPEEDS) else { fail NotFound {} }
+        assert x.faster == faster && (x.later - 0.025).abs() < 0.0003 && (x.louder - 1.0).abs() < 0.05
+    }
+}
+
+test "to try all places at once finds the same as to try them one by one, also where one sound ends" {
+    let (a, b) = (scene(31, 5_000), scene(32, 9_000))
+    for i in 0..5_000u64 { b[i + 1_234] += a[i] * 0.7 }
+    let w = Waves.of(1_000 + 3_001)
+    assert w.size == 4_096
+    // The last of them reaches beyond the end of the second.
+    for (part, places) in [((0u64, 1_000u64), (0i64, 3_001u64)), ((2_000, 1_000), (-500, 3_001)), ((4_000, 1_000), (3_000, 3_001)), ((0, 1_000), (-2_000, 3_001))] {
+        let (fast, slow) = (slide(a, b, part, places, w), slide(a, b, part, places, Waves.none()))
+        assert fast.len() == slow.len()
+        for i in 0..slow.len() { assert (fast[i].0 - slow[i].0).abs() < 0.0005 && fast[i].1 == slow[i].1 && fast[i].2 == slow[i].2 }
+    }
+    assert w.together([], a).is_empty() && w.together(b, a).is_empty() && w.together(a[0..10], scene(1, 4_097)).is_empty()
+    assert Waves.of(0).together([2.0], [3.0]) == [6.0]
+}
+
+/// A sound at a place between two of its samples.
+priv fn between(x: [f32], at: f64) -> f32 {
+    let i = at.to_u64()
+    let part = (at - i.to_f64()).to_f32()
+    x[i] * (1.0 - part) + x[i + 1] * part
+}

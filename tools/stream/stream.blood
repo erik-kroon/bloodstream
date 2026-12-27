@@ -1,6 +1,7 @@
 /// Plays a torrent the way the app does: its own engine in a folder of its own, the relay, and the player without a window and
 /// without sound. It says when each thing happened, and leaves no file outside its folder and no process behind.
 ///
+///     stream --seed film.mkv --light small.mkv [--slow kB/s] [--piece MB] [--rough | --dies | --soon] [--people N [--crowd WHICH]]
 ///     stream <file.torrent | magnet> [--seed film.mkv [--slow kB/s] [--piece MB]] [--far [--apart s]] [--skips] [--notes] [--words] [--cast PORT [--from S]] [--door S [--airplay] [--stereo]] [--folder dir] [--keep] | --play URL [--from S]
 ///     stream <season.torrent --files dir | --seed first.mkv --then second.mkv> --next [--ahead] [--slow kB/s] [--wait s]
 ///
@@ -11,7 +12,8 @@
 /// a television on this Mac for so many seconds, and says where: see `door_trial`.
 ///
 /// `--seed` makes a torrent of a film on this Mac and hands it out from a second engine, for a film that has no swarm. `--slow` has it
-/// hand the film on no faster than so many kB a second, as a real swarm does, and `--piece` cuts the torrent in pieces of so many MB. The exit
+/// hand the film on no faster than so many kB a second, as a real swarm does, and `--piece` cuts the torrent in pieces of so many MB. `--people`
+/// has it come from a swarm of so many, near and far, the same each time for the same `--crowd`: see `crowd.blood`. The exit
 /// code is 0 only when pictures came, and the clock of the film moved, at the start and after a jump each way.
 namespace bloodstream.tools.stream
 
@@ -27,7 +29,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         std.sys.Stdio.eprintln("       stream <season.torrent --files dir | --seed first.mkv --then second.mkv> --next [--ahead] [--slow kB/s] [--wait s]")
         return 2
     }
-    provide { std.tasks.PoolTasks, std.os.Libc, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } {
+    provide { std.tasks.PoolTasks, std.os.Libc, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } {
         let good = try { trial(ask)? } catch {
             Stop { why } => { std.sys.Stdio.eprintln("stopped: $why"); false }
         }
@@ -36,7 +38,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
 }
 
 /// What was asked for. `next`, `ahead`, `files`, `then` and `wait` are for the change between episodes: see `next.blood`.
-priv struct Ask {
+struct Ask {
     source: str
     seed: Option<str> = .None
     folder: Option<str> = .None
@@ -59,6 +61,14 @@ priv struct Ask {
     ahead: bool = false
     files: Option<str> = .None
     then: Option<str> = .None
+    /// A light release of the same film: see `pair.blood`.
+    light: Option<str> = .None
+    rough: bool = false
+    dies: bool = false
+    soon: bool = false
+    /// How many people have it, of a swarm that is not there, and which of all crowds it is: see `crowd.blood`.
+    people: u64 = 0
+    crowd: u64 = 1
     wait: u64 = 60
 }
 
@@ -68,19 +78,22 @@ priv fn Ask.from(args: Vec<str>) -> Option<Ask> {
     while i < args.len() {
         let word = args[i]
         let next = args.get_cloned(i + 1)
-        if word == "--keep" { a.keep = true } else if word == "--next" { a.next = true } else if word == "--ahead" { a.ahead = true } else if word == "--far" { a.far = true } else if word == "--skips" { a.skips = true } else if word == "--notes" { a.notes = true } else if word == "--words" { a.words = true } else if word == "--airplay" { a.airplay = true } else if word == "--stereo" { a.stereo = true } else if word == "--seed" && next is .Some(film) { a.seed = .Some(film.clone()); i += 1 } else if word == "--then" && next is .Some(film) { a.then = .Some(film.clone()); i += 1 } else if word == "--files" && next is .Some(dir) { a.files = .Some(dir.clone()); i += 1 } else if word == "--play" && next is .Some(url) { a.play = .Some(url.clone()); i += 1 } else if word == "--folder" && next is .Some(dir) {
+        if word == "--keep" { a.keep = true } else if word == "--next" { a.next = true } else if word == "--ahead" { a.ahead = true } else if word == "--far" { a.far = true } else if word == "--skips" { a.skips = true } else if word == "--notes" { a.notes = true } else if word == "--words" { a.words = true } else if word == "--airplay" { a.airplay = true } else if word == "--stereo" { a.stereo = true } else if word == "--seed" && next is .Some(film) { a.seed = .Some(film.clone()); i += 1 } else if word == "--then" && next is .Some(film) { a.then = .Some(film.clone()); i += 1 } else if word == "--rough" { a.rough = true } else if word == "--dies" { a.dies = true } else if word == "--soon" { a.soon = true } else if word == "--light" && next is .Some(film) { a.light = .Some(film.clone()); i += 1 } else if word == "--files" && next is .Some(dir) { a.files = .Some(dir.clone()); i += 1 } else if word == "--play" && next is .Some(url) { a.play = .Some(url.clone()); i += 1 } else if word == "--folder" && next is .Some(dir) {
             a.folder = .Some(dir.clone())
             i += 1
-        } else if (word == "--slow" || word == "--piece" || word == "--apart" || word == "--wait" || word == "--cast" || word == "--door" || word == "--from") && next is .Some(n) {
+        } else if ["--slow", "--piece", "--people", "--crowd", "--apart", "--wait", "--cast", "--door", "--from"].any({ w => w == word }) && next is .Some(n) {
             let number: Option<u64> = try std.num.parse_u64(n)
             let .Some(count) = number else { return .None }
-            if word == "--slow" { a.slow_kbps = count } else if word == "--piece" { a.piece_mb = count } else if word == "--wait" { a.wait = count } else if word == "--cast" { a.cast_port = count } else if word == "--door" { a.door = count } else if word == "--from" { a.cast_from = count } else { a.apart = count }
+            if word == "--slow" { a.slow_kbps = count } else if word == "--people" { a.people = count } else if word == "--crowd" { a.crowd = count } else if word == "--piece" { a.piece_mb = count } else if word == "--wait" { a.wait = count } else if word == "--cast" { a.cast_port = count } else if word == "--door" { a.door = count } else if word == "--from" { a.cast_from = count } else { a.apart = count }
             i += 1
         } else if a.source.is_empty() && !word.starts_with("--") { a.source = word.clone() } else { return .None }
         i += 1
     }
     if a.source.is_empty() && a.seed is .None && a.play is .None { .None } else { .Some(a) }
 }
+
+/// How many bytes a second the line carries. One that is never what is slow, when nobody says how slow it is.
+fn Ask.carries(a: Ask) -> u64 { if a.slow_kbps > 0 { a.slow_kbps * 1000 } else { 200_000_000 } }
 
 /// Why a trial ended before it was through.
 @derive(Show)
@@ -105,6 +118,8 @@ struct Log {
     door: u64 = 0
     airplay: bool = false
     stereo: bool = false
+    /// Jumps again and again as soon as a picture is there, to places that are not here: see `pair.blood`.
+    soon: bool = false
     /// How many seconds the film plays after each far jump, before the next.
     apart: u64 = 10
 }
@@ -115,13 +130,13 @@ fn Log.say(l: Log, what: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${ms / 1000}.${frac[1..]} s  $what")
 }
 
-priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
-    let log = Log { began: std.perf.now_ns(), far: a.far, skips: a.skips, notes: a.notes, words: a.words, cast_port: a.cast_port.to_u16(), cast_from: a.cast_from.to_f64(), door: a.door, airplay: a.airplay, stereo: a.stereo, apart: a.apart }
+priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
+    let log = Log { began: std.perf.now_ns(), far: a.far, skips: a.skips, notes: a.notes, words: a.words, cast_port: a.cast_port.to_u16(), cast_from: a.cast_from.to_f64(), door: a.door, airplay: a.airplay, stereo: a.stereo, soon: a.soon, apart: a.apart }
     if a.play is .Some(url) { return play_address(url, log)? }
     let folder = match a.folder { .Some(f) => f.clone(), .None => std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "bs-${std.perf.now_ns() % 1_000_000_007}") }
     io(try std.sys.Fs.make_dir_all(folder))?
     let program = try { std.os.self_path()? } catch { std.os.Errno { code } => fail Stop { why: "this program does not know where it is: $code" } }
-    let good = if a.next { change_trial(program, folder, a, log)? } else { match a.seed {
+    let good = if a.light is .Some(_) { pair_trial(program, folder, a, log)? } else if a.next { change_trial(program, folder, a, log)? } else { match a.seed {
         .None => watch(program, folder, a.source, .None, log)?
         .Some(film) => {
             let name = std.path.file_name(film) ?? "film.mkv"
@@ -140,7 +155,7 @@ priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks
             let seeder = bloodstream.engine.Engine.at(home)
             let out = try {
                 seed(seeder, torrent, made.hash, log)?
-                if a.slow_kbps > 0 { watch_slowly(program, folder, made, port, a.slow_kbps * 1000, log)? } else { watch(program, folder, made.link("127.0.0.1:$port"), .Some(bloodstream.engine.host.Trial {}), log)? }
+                if a.people > 0 { watch_a_crowd(program, folder, (made, port), a, log)? } else if a.slow_kbps > 0 { watch_slowly(program, folder, made, port, a.slow_kbps * 1000, log)? } else { watch(program, folder, made.link("127.0.0.1:$port"), .Some(bloodstream.engine.host.Trial {}), log)? }
             }
             end(move child, seeder)
             out?
@@ -201,7 +216,7 @@ priv fn end(move child: std.sys.IoChild, e: bloodstream.engine.Engine) needs { s
 }
 
 /// Starts the engine that the app would have, adds the torrent, and plays the film.
-priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.engine.host.Trial>, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.engine.host.Trial>, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
     let home = std.path.join(folder, "engine")
     let films = std.path.join(home, "films")
     let started = match trial { .Some(t) => try bloodstream.engine.host.start_trial(program, home, films, t), .None => try bloodstream.engine.host.start(program, home, films) }
@@ -212,7 +227,7 @@ priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.en
     out?
 }
 
-priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
     wait_up(e)?
     log.say("the engine is up")
     let whole = if link.starts_with("magnet:") { link.clone() } else { io(try std.path.resolve(link))? }
@@ -247,7 +262,7 @@ priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs {
 }
 
 /// Has the relay look at the file, and plays it: its beginning, its middle, and back near the beginning.
-priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
     let p = try { relay.prepare(order)? } catch { why => fail Stop { why: "the relay said $why" } }
     // Where the player reads the file by itself, it is told which sound to play, and says what the subtitles say.
     let tracks = bloodstream.player.Tracks { sound: match p.sounds.find_index({ c => c.number == p.sound }) { .Some(i) => .Some(p.sounds[i].place), .None => .None }, words: if p.captions.is_empty() { .None } else { .Some(p.captions[0].place) } }
@@ -379,7 +394,7 @@ priv fn tenths_ms(ms: u64) -> str {
 }
 
 /// Watches the film through a peer that hands on what the second engine sends no faster than `bps` bytes a second.
-priv fn watch_slowly(program: str, folder: str, made: bloodstream.engine.host.Made, seeder: u16, bps: u64, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn watch_slowly(program: str, folder: str, made: bloodstream.engine.host.Made, seeder: u16, bps: u64, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
     let listener = io(try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {}))?
     let named: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(listener)
     let .Ok(port) = named else {
@@ -398,6 +413,23 @@ priv fn watch_slowly(program: str, folder: str, made: bloodstream.engine.host.Ma
     }
     Shared.release_atomic(move stop)
     std.sys.Net.close_quiet(move listener)
+    out?
+}
+
+/// The same with a whole crowd in between.
+priv fn watch_a_crowd(program: str, folder: str, given: (bloodstream.engine.host.Made, u16), a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
+    let crowd = Crowd.gather(a.people, a.crowd, 1)?
+    log.say("a swarm of ${a.people} over a line of ${a.carries() / 1000} kB a second")
+    let stop = Shared.new_atomic(false)
+    let out = scope {
+        let them = fork { be_a_crowd(crowd.people, crowd.listeners, given.1, a.carries(), stop) }
+        let watched = try watch(program, folder, crowd.link(given.0, 0, 1), .Some(bloodstream.engine.host.Trial {}), log)
+        stop.with { s => s.store(true, .Release) }
+        std.tasks.Task.join_ok(move them)
+        watched
+    }
+    Shared.release_atomic(move stop)
+    crowd.leave()
     out?
 }
 

@@ -1,0 +1,175 @@
+/// Listens to the same moment of a film in two releases, to say how far apart their sounds are and how much louder one of them is. A
+/// picture that is one too early where the film cuts is seen by nobody, but a sound that is a few hundredths of a second off is heard when
+/// one takes over from the other.
+namespace bloodstream.sound
+
+/// A moment of a film for one ear, at 48 kHz, and when it begins on the film's clock.
+pub struct Ear { pub samples: Vec<f32>, pub begins_ns: i64 }
+
+/// What is heard in `units`, which lie in `bytes`. A release that runs `speed` times as fast as it should is heard as if it did not. Nothing
+/// when it cannot be decoded.
+pub fn listen(s: Source, units: [bloodstream.media.Unit], bytes: [u8], speed: f64) -> Option<Ear> needs { Codecs } {
+    let .Some(from) = units.find_index({ u => u.starts }) else { return .None }
+    let read: Option<(Vec<f32>, Vec<Place>, u32)> = try pcm_of(s, units[from..], bytes)
+    let (pcm, places, rate) = read?
+    let two = to_stereo(pcm, places)
+    let one: Vec<f32> = [(two[i * 2] + two[i * 2 + 1]) / 2.0 for i in 0..two.len() / 2]
+    let slower = (rate.to_f64() * speed + 0.5).to_u32()
+    .Some(Ear { samples: at_48k(one, 1, slower), begins_ns: units[from].time_ns })
+}
+
+/// How the second of two sounds lies beside the first.
+@derive(Copy, Eq, Show)
+pub struct Beside {
+    /// So many seconds later than it should, where the first begins.
+    pub later: f64
+    /// So many times as fast as it should.
+    pub faster: f64 = 1.0
+    /// So many times as loud.
+    pub louder: f64
+}
+
+/// What comes of comparing two sounds.
+@derive(Copy, Eq, Show)
+pub enum Likeness {
+    Same(Beside)
+    /// Something else is heard: another film, or another language.
+    Other
+    /// It is too quiet there, or too much like itself, to say anything.
+    Unsaid
+}
+
+/// How much faster one of two releases can be than their files say. A film has 24 pictures a second or a thousandth less, and many files
+/// say the one and are the other. In four seconds that is little, and in an hour it is more than three seconds.
+pub const NEAR_SPEEDS: [f64; 3] = [1.0, 1.001, 0.999000999]
+/// One of these is right when the sounds are this much more alike at it than at the others.
+priv const CLEARLY: f64 = 0.02
+
+/// How many samples are taken as one at first, since to try every place with all of them would take long.
+priv const COARSE: u64 = 6
+/// So many pieces a sound is compared in. When one runs a little faster than the other, each piece lies a little further along.
+priv const PIECES: u64 = 8
+/// Two sounds are the same when they are this much alike, from -1 to 1. Another language over the same music is less. Below the second
+/// they are not the same. What lies between says nothing.
+priv const ALIKE: f64 = 0.6
+priv const UNLIKE: f64 = 0.35
+/// Quieter than this there is nothing to go by.
+priv const FAINT: f64 = 0.001
+
+/// Compares two sounds that should be the same, `b` with `reach` samples more at each end, and as fast as one of `speeds`. They are the same
+/// only when that is clear at one of the speeds.
+pub fn compare(a: [f32], b: [f32], reach: u64, speeds: [f64]) -> Likeness {
+    if a.len() < 48_000 || b.len() < a.len() + 2 * reach || reach < COARSE { return .Unsaid }
+    let (loud_a, piece) = (level_of(a), a.len() / PIECES)
+    if loud_a < FAINT || level_of(b) < FAINT { return .Unsaid }
+    let (small_a, small_b) = (thinned(a), thinned(b))
+    // How each piece goes with every place, only once for all speeds.
+    let places = reach * 2 / COARSE + 1
+    let (waves, one_by_one) = (Waves.of(piece / COARSE + places), Waves.none())
+    let coarse = [slide(small_a, small_b, (n * piece / COARSE, piece / COARSE), (0, places), waves) for n in 0..PIECES]
+    let found: Vec<(f64, f64, u64)> = []
+    for speed in speeds {
+        let steps: Vec<i64> = [((speed - 1.0) * (n.to_f64() + 0.5) * piece.to_f64()).round().to_i64() for n in 0..PIECES]
+        let near = best_of(coarse, [s / COARSE.to_i64() for s in steps]) ?? continue
+        let from = (near.0 * COARSE).saturating_sub(COARSE * 2)
+        let fine = [slide(a, b, (n * piece, piece), (from.to_i64() + steps[n], COARSE * 4 + 1), one_by_one) for n in 0..PIECES]
+        let best = best_of(fine, [0i64 for _ in 0..PIECES]) ?? continue
+        found.push((best.1, speed, from + best.0))
+    }
+    if found.is_empty() { return .Unsaid }
+    let top: u64 = 0
+    for i in 0..found.len() { if found[i].0 > found[top].0 { top = i } }
+    let (alike, faster, place) = found[top]
+    if alike < UNLIKE { return .Other }
+    if alike < ALIKE || found.any({ f => f.1 != faster && alike - f.0 < CLEARLY }) { return .Unsaid }
+    let loud_b = level_of(b[place..std.num.min(place + a.len(), b.len())])
+    if loud_b < FAINT { return .Unsaid }
+    .Same(Beside { later: (place.to_f64() - reach.to_f64()) / 48_000.0, faster, louder: loud_b / loud_a })
+}
+
+/// Every few samples as one. What is lost is higher than most of what tells two moments apart.
+priv fn thinned(x: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(x.len() / COARSE)
+    for i in 0..x.len() / COARSE {
+        let sum: f32 = 0.0
+        for k in 0..COARSE { sum += x[i * COARSE + k] }
+        out.push(sum)
+    }
+    out
+}
+
+/// How a piece of `a`, from `part.0` on and `part.1` long, goes with `b` at so many places, one after the other: `places.1` of them, from
+/// `places.0` on after where the piece is in `a`. For each the sum of what they have in common, and how much there is of each. Nothing of
+/// `b` is there before it begins and after it ends. With `waves` all places are tried at once, which is worth it for many, and with none of them one by one.
+fn slide(a: [f32], b: [f32], part: (u64, u64), places: (i64, u64), waves: Waves) -> Vec<(f64, f64, f64)> {
+    let first = part.0.to_i64() + places.0
+    let sums: Vec<f64> = []
+    if waves.size > 0 && first >= 0 && first.to_u64() < b.len() { sums = waves.together(a[part.0..part.0 + part.1], b[first.to_u64()..std.num.min(first.to_u64() + part.1 + places.1 - 1, b.len())]) }
+    let own: f64 = 0.0
+    for i in part.0..part.0 + part.1 { own += a[i].to_f64() * a[i].to_f64() }
+    let out: Vec<(f64, f64, f64)> = Vec.with_capacity(places.1)
+    // How loud `b` is there changes little from one place to the next, so what goes out is taken off and what comes in is added.
+    let (power, last): (f64, Option<u64>) = (0.0, .None)
+    for n in 0..places.1 {
+        let at = part.0.to_i64() + places.0 + n.to_i64()
+        if at < 0 || at.to_u64() + part.1 > b.len() { out.push((0.0, own, 0.0)); continue }
+        let from = at.to_u64()
+        if last is .Some(l) && l + 1 == from { power += b[l + part.1].to_f64() * b[l + part.1].to_f64() - b[l].to_f64() * b[l].to_f64() } else {
+            power = 0.0
+            for i in from..from + part.1 { power += b[i].to_f64() * b[i].to_f64() }
+        }
+        last = .Some(from)
+        let sum: f64 = if n < sums.len() { sums[n] } else {
+            let slow: f32 = 0.0
+            for i in 0..part.1 { slow += a[part.0 + i] * b[from + i] }
+            slow.to_f64()
+        }
+        out.push((sum, own, std.f64.max(power, 0.0)))
+    }
+    out
+}
+
+/// The place where all pieces together are most alike, each `steps` further along than that, and how much they are.
+priv fn best_of(pieces: [Vec<(f64, f64, f64)>], steps: [i64]) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for at in 0..pieces[0].len() {
+        let (sum, own, power): (f64, f64, f64) = (0.0, 0.0, 0.0)
+        for n in 0..pieces.len() {
+            let k = at.to_i64() + steps[n]
+            if k < 0 || k.to_u64() >= pieces[n].len() { continue }
+            let (s, o, p) = pieces[n][k.to_u64()]
+            sum += s
+            own += o
+            power += p
+        }
+        let scale = (own * power).sqrt()
+        let alike = if scale > 0.0 { sum / scale } else { 0.0 }
+        if best is .None || (best is .Some(x) && alike > x.1) { best = .Some((at, alike)) }
+    }
+    best
+}
+
+/// The average loudness: 1 is as loud as it can be.
+priv fn level_of(x: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for s in x { sum += s.to_f64() * s.to_f64() }
+    if x.is_empty() { 0.0 } else { (sum / x.len().to_f64()).sqrt() }
+}
+
+/// Compares two moments that should be the same `span.1` seconds of the film from `span.0` on, and are no further apart than `reach`
+/// seconds, `b` as fast as one of `speeds`. Nothing is said when either has too little of it.
+pub fn beside(a: Ear, b: Ear, span: (f64, f64), reach: f64, speeds: [f64]) -> Likeness {
+    let (from, seconds) = span
+    let around = (reach * 48_000.0).to_u64()
+    let count = (seconds * 48_000.0).to_u64()
+    let .Some(x) = piece_of(a, from, 0, count) else { return .Unsaid }
+    let .Some(y) = piece_of(b, from, around, count + 2 * around) else { return .Unsaid }
+    compare(x, y, around, speeds)
+}
+
+/// `count` samples from `before` of them before `from` seconds on.
+priv fn piece_of(h: Ear, from: f64, before: u64, count: u64) -> Option<Vec<f32>> {
+    let at = ((from - h.begins_ns.to_f64() / 1e9) * 48_000.0 + 0.5).to_i64() - before.to_i64()
+    if at < 0 || at.to_u64() + count > h.samples.len() { return .None }
+    .Some(h.samples.view_of()[at.to_u64()..at.to_u64() + count].to_vec())
+}

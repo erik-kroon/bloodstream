@@ -1,0 +1,286 @@
+/// A film of which there are two releases, as the app plays it with “Faster jumps”: the light one shows a picture first, and the good one
+/// takes over. Both come through one line that they share.
+///
+///     stream --seed good.mkv --light small.mkv [--slow kB/s] [--piece MB] [--rough | --dies | --soon]
+///
+/// It says when a picture was there after the start and after each jump, when it was one of the good release, and how long the film stood
+/// still meanwhile. With `--rough` somebody jumps, holds the bar and pauses as wildly as nobody would, and with `--dies` nobody has the
+/// good release any more for a while. With `--soon` somebody jumps far right after the start, six times, always to where nothing was fetched yet.
+/// All the time it looks at what would be on a screen, and says when that was not as it should be: see
+/// `eye.blood`.
+namespace bloodstream.tools.stream
+
+/// Pieces of a small release, in MB.
+priv const LIGHT_PIECE: u64 = 1
+/// How long it watches after the start and after each jump at most, until the good release is seen.
+priv const WATCHES: f64 = 45.0
+
+/// Hands both out from a second engine through a slow line, and plays them as one. Whether both were seen, and nothing stood still.
+fn pair_trial(program: str, folder: str, a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
+    let (.Some(good), .Some(light)) = (a.seed.clone(), a.light.clone()) else { fail Stop { why: "--light needs --seed" } }
+    let home = std.path.join(folder, "seeder")
+    let films = std.path.join(home, "films")
+    let made: Vec<bloodstream.engine.host.Made> = [own_of(good, films, a.piece_mb)?, own_of(light, films, LIGHT_PIECE)?]
+    let port = io(try free_port())?
+    let child = io(try bloodstream.engine.host.start_trial(program, home, films, bloodstream.engine.host.Trial { port }))?
+    let seeder = bloodstream.engine.Engine.at(home)
+    let out = try {
+        for i in 0..made.len() {
+            let torrent = std.path.join(folder, "$i.torrent")
+            io(try std.sys.Fs.write(torrent, made[i].bytes))?
+            seed(seeder, torrent, made[i].hash, log)?
+        }
+        on_one_line(program, folder, (made, port), a, log)?
+    }
+    end(move child, seeder)
+    out?
+}
+
+priv fn on_one_line(program: str, folder: str, given: (Vec<bloodstream.engine.host.Made>, u16), a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
+    if a.people > 0 {
+        let crowd = Crowd.gather(a.people, a.crowd, 2)?
+        log.say("a swarm of ${a.people} for each, over one line of ${a.carries() / 1000} kB a second")
+        let stop = Shared.new_atomic(false)
+        let out = scope {
+            let them = fork { be_a_crowd(crowd.people, crowd.listeners, given.1, a.carries(), stop) }
+            let watched = try watch_pair(program, folder, [crowd.link(given.0[0], 0, 2), crowd.link(given.0[1], 1, 2)], (a.rough, a.dies), log)
+            stop.with { s => s.store(true, .Release) }
+            std.tasks.Task.join_ok(move them)
+            watched
+        }
+        Shared.release_atomic(move stop)
+        crowd.leave()
+        return out?
+    }
+    let listener = io(try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {}))?
+    let named: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(listener)
+    let .Ok(port) = named else {
+        std.sys.Net.close_quiet(move listener)
+        fail Stop { why: "the slow peer could not listen" }
+    }
+    let bps = a.carries()
+    log.say("one line for both, of ${bps / 1000} kB a second")
+    let stop = Shared.new_atomic(false)
+    let out = scope {
+        let peer = fork { hand_on_slowly(listener, given.1, bps, stop) }
+        let watched = try watch_pair(program, folder, [m.link("127.0.0.1:$port") for m in given.0], (a.rough, a.dies), log)
+        stop.with { s => s.store(true, .Release) }
+        knock_all(port)
+        std.tasks.Task.join_ok(move peer)
+        watched
+    }
+    Shared.release_atomic(move stop)
+    std.sys.Net.close_quiet(move listener)
+    out?
+}
+
+/// The engine and the relay, as the app has them, for the good release and the light one in `links`.
+priv fn watch_pair(program: str, folder: str, links: Vec<str>, how: (bool, bool), log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
+    let home = std.path.join(folder, "engine")
+    let child = io(try bloodstream.engine.host.start_trial(program, home, std.path.join(home, "films"), bloodstream.engine.host.Trial {}))?
+    let e = bloodstream.engine.Engine.at(home)
+    let out = try {
+        wait_up(e)?
+        let (relay, listener) = try { bloodstream.relay.Relay.open(e)? } catch {
+            std.sys.IoError { .. } => fail Stop { why: "the relay could not listen" }
+            std.os.Errno { .. } => fail Stop { why: "the relay could not listen" }
+        }
+        let played: Result<bool, Stop> = relay.serve_while(listener, { => try both(relay, e, links, how, log) })
+        relay.release()
+        std.sys.Net.close_quiet(move listener)
+        played?
+    }
+    end(move child, e)
+    out?
+}
+
+/// What the two workers bring: how to play each release, and how they lie beside each other.
+priv struct Brought { light: Option<bloodstream.relay.Playable> = .None, good: Option<bloodstream.relay.Playable> = .None, lay: Option<bloodstream.media.Lay> = .None, over: bool = false, film: f64 = 0.0 }
+
+priv fn both(relay: bloodstream.relay.Relay, e: bloodstream.engine.Engine, links: Vec<str>, how: (bool, bool), log: Log) -> bool needs { std.sys.Host, std.tasks.Tasks, bloodstream.engine.Sockets, Looking, bloodstream.sound.Codecs } fails { Stop } {
+    let since = Log { began: std.perf.now_ns(), ..log }
+    // As the app does it: both at once, and the light one goes first.
+    let good = asked(try e.add_link(links[0], 0))?
+    let light = asked(try e.add_link(links[1], 0))?
+    asked(try e.lead(light.info_hash, .Only))?
+    let hashes = [good.info_hash.clone(), light.info_hash.clone()]
+    let brought = Shared.new_mutex(Brought {})
+    // A worker gets a relay of its own through a queue, as in the app.
+    let relays = std.sync.Channel.new<bloodstream.relay.Relay>(0)
+    for _ in 0..2u64 { if move relays.try_send(relay.share()) is .Err(.Full { item } | .Closed { item }) { item.release() } }
+    let (hash, small) = (good.info_hash.clone(), light.info_hash.clone())
+    let out = relays.with_receiver { given => scope {
+        let first = fork {
+            let rx = given.share()
+            defer std.sync.Receiver.release(move rx)
+            let got: Option<bloodstream.relay.Relay> = (try rx.recv()).ok()
+            if move got is .Some(r) {
+                if order_of(e, small) is .Some(o) && (try r.prepare(o)) is .Ok(p) { brought.with_mutex { mut b => b.light = .Some(p.clone()) } }
+                r.release()
+            }
+        }
+        let second = fork {
+            let rx = given.share()
+            defer std.sync.Receiver.release(move rx)
+            let got: Option<bloodstream.relay.Relay> = (try rx.recv()).ok()
+            if move got is .Some(r) {
+                if order_of(e, hash) is .Some(o) && (try r.prepare(o)) is .Ok(p) {
+                    brought.with_mutex { mut b => b.good = .Some(p.clone()) }
+                    log.say("  the relay has looked at the good release")
+                    if order_of(e, small) is .Some(l) { let at: f64 = brought.with_mutex { mut b => b.film }; let lay = r.lay_out(o, l, at, { => true }); if lay is .None { log.say("  BAD: the two do not lie beside each other") }; brought.with_mutex { mut b => b.lay = lay.clone() } }
+                }
+                brought.with_mutex { mut b => b.over = true }
+                r.release()
+            }
+        }
+        let seen = try play_both(brought, e, (hashes.to_vec(), how), since)
+        // What the player asked of a release that it reads as it is, and how that went.
+        if log.notes { for n in relay.notes() { log.say("    asked at ${tenths_ms(n.asked_ns.saturating_sub(since.began) / 1_000_000)} s for ${n.range}: ${n.passed}") } }
+        std.tasks.Task.join_ok(move first)
+        std.tasks.Task.join_ok(move second)
+        seen
+    } }
+    std.sync.Channel.close_drain(move relays) { move r => r.release() }
+    Shared.release_mutex(move brought)
+    out?
+}
+
+/// The film of a torrent, once it is known what is in it.
+priv fn order_of(e: bloodstream.engine.Engine, hash: str) -> Option<bloodstream.relay.Order> needs { std.sys.Net, std.sys.Clock, bloodstream.engine.Sockets } {
+    for _ in 0..1200u64 {
+        if (try e.torrent(hash)) is .Ok(t) && t.film() is .Some(f) { return .Some(bloodstream.relay.Order { hash: hash.clone(), file: f.index, size: f.size }) }
+        std.time.sleep(std.time.millis(50))
+    }
+    .None
+}
+
+/// What was seen from one moment on, in thousandths of a second: when a picture came, when one of the good release did, and how long the
+/// film stood still after the first.
+@derive(Copy)
+priv struct Watched {
+    picture: u64 = 0
+    good: u64 = 0
+    still: u64 = 0
+    /// How far the clock of the film went that it should not have, in thousandths of a second: a part of the film that nobody saw, or saw twice.
+    leapt: u64 = 0
+}
+
+/// Less than this can be the two releases, which are a little apart until they are laid beside each other.
+priv const LEAP: f64 = 0.25
+
+priv fn play_both(brought: Shared<Mutex<Brought>>, e: bloodstream.engine.Engine, how: (Vec<str>, (bool, bool)), log: Log) -> bool needs { std.sys.Stdio, std.sys.Net, bloodstream.engine.Sockets, Looking } fails { Stop } {
+    let film: Vec<bloodstream.player.Player> = []
+    let eye: Vec<Eye> = match move Eye.open() { .Some(e) => [e], .None => [] }
+    if eye.is_empty() { log.say("nobody can look at it here, without a graphics card") }
+    let at = std.perf.now_ns()
+    let out = try {
+        let start = watch_one(mut film, mut eye, brought, e, 0.0, at, log)?
+        log.say("the start: ${said(start)}")
+        if how.1.0 { treat_roughly(mut film[0], mut eye, e, log) } else if how.1.1 { lose_the_good_one(mut film[0], mut eye, e, how.0[0], log)? } else { jump_around(mut film, mut eye, brought, e, start, log)? }
+    }
+    let seamless = eye.all({ e => e.faults.are_none() })
+    for e in mut eye { log.say("${if e.faults.are_none() { "what was seen: nothing to notice" } else { "what was seen: BAD" }}, ${e.faults.text()}"); e.close() }
+    for p in mut film { p.close() }
+    let went_well = out?
+    went_well && seamless
+}
+
+/// Has the engine fetch first what the player needs most, as the app does: the good release is the first of the two torrents.
+fn share_line(mut p: bloodstream.player.Player, e: bloodstream.engine.Engine) needs { std.sys.Net, bloodstream.engine.Sockets, Looking } {
+    let .Some(first) = p.goes_first(false) else { return }
+    let all = (try e.torrents()).ok() ?? return
+    if all.len() < 2 { return }
+    let _good = (try e.lead(all[0].info_hash, if first == .Good { .First } else { .Beside })).is_ok()
+    let _light = (try e.lead(all[1].info_hash, match first { .LightAlone => .Only, .Light => .First, _ => .Beside })).is_ok()
+}
+
+/// What each of the two torrents has, and what the line does for it.
+fn line_words(e: bloodstream.engine.Engine) -> str needs { std.sys.Net, bloodstream.engine.Sockets } {
+    let all = (try e.torrents()).ok() ?? []
+    std.text.join([" | ${t.downloaded_bytes / 1_000_000} MB, ${t.download_bps / 1000} kB/s${if t.waits { ", waits" } else { "" }}${if t.held { ", held" } else { "" }}${if t.leads { ", first" } else { "" }}" for t in all], "")
+}
+
+/// Three far jumps, and how each went. Whether both releases were seen each time, and nothing stood still.
+priv fn jump_around(mut film: Vec<bloodstream.player.Player>, mut eye: Vec<Eye>, brought: Shared<Mutex<Brought>>, e: bloodstream.engine.Engine, start: Watched, log: Log) -> bool needs { std.sys.Stdio, std.sys.Net, bloodstream.engine.Sockets, Looking } fails { Stop } {
+    let all: Vec<Watched> = [start]
+    if film.is_empty() || start.picture == 0 { log.say("no picture came, so there is nowhere to jump from"); return false }
+    let whole = film[0].length()
+    // With `soon`, none of these places comes within what is read ahead of another one.
+    let places: Vec<f64> = if log.soon { [0.5, 0.8, 0.25, 0.65, 0.9, 0.38] } else { [0.5, 0.8, 0.25] }
+    for place in places {
+        let to = place * whole
+        let now = std.perf.now_ns()
+        film[0].seek(to)
+        if !eye.is_empty() { eye[0].jumped(to) }
+        let w = watch_one(mut film, mut eye, brought, e, to, now, log)?
+        log.say("a jump to ${tenths(to)} s: ${said(w)}${if eye.any({ e => e.came is .Some(_) }) { ". It was on the screen after ${tenths_ms(eye[0].came ?? 0)} s" } else { "" }}")
+        all.push(w)
+    }
+    for t in asked(try e.torrents())? { log.say("  ${t.name}: ${t.downloaded_bytes / 1_000_000} of ${t.total_bytes / 1_000_000} MB are here") }
+    log.say("in short: a picture after ${std.text.join([tenths_ms(w.picture) for w in all], ", ")} s, the good one after ${std.text.join([if w.good > 0 { tenths_ms(w.good) } else { "-" } for w in all], ", ")} s, and it stood still for ${std.text.join([tenths_ms(w.still) for w in all], ", ")} s, and leapt by ${std.text.join([tenths_ms(w.leapt) for w in all], ", ")} s")
+    all.all({ w => w.picture > 0 && (w.good > 0 || log.soon) && w.still < 100 && w.leapt == 0 })
+}
+
+priv fn thousandths(seconds: f64) -> str { let t = (seconds * 10_000.0).to_i64(); "${if t < 0 { "-" } else { "" }}${t.abs() / 10}.${t.abs() % 10}" }
+
+priv fn said(w: Watched) -> str { "a picture after ${tenths_ms(w.picture)} s, ${if w.good > 0 { "the good release after ${tenths_ms(w.good)} s" } else { "the good release was not seen" }}, and the film stood still for ${tenths_ms(w.still)} s${if w.leapt > 0 { ", and leapt by ${tenths_ms(w.leapt)} s" } else { "" }}" }
+
+/// Watches from `at` on, when the film was sent to `to`, until the good release has been seen for a while, or for as long as is worth it.
+/// It opens the film with whichever release is ready first, and adds the other one, as the app does.
+priv fn watch_one(mut film: Vec<bloodstream.player.Player>, mut eye: Vec<Eye>, brought: Shared<Mutex<Brought>>, e: bloodstream.engine.Engine, to: f64, at: u64, log: Log) -> Watched needs { std.sys.Stdio, std.sys.Net, bloodstream.engine.Sockets, Looking } fails { Stop } {
+    let w = Watched {}
+    let (width, stood): (u64, Option<u64>) = (0, .None)
+    let (told, ran) = (std.perf.now_ns(), false)
+    let was: Option<(f64, u64)> = .None
+    while (std.perf.now_ns() - at).to_f64() < WATCHES * 1e9 {
+        bloodstream.player.idle(0.008)
+        let now = (std.perf.now_ns() - at) / 1_000_000
+        if log.notes && film.is_empty() && std.perf.now_ns() - told > 1_000_000_000 { told = std.perf.now_ns(); log.say("    ${line_words(e)}") }
+        if film.is_empty() {
+            let p: Option<bloodstream.relay.Playable> = brought.with_mutex { mut b => if b.light is .Some(l) { .Some(l.clone()) } else if b.over && b.good is .None { .None } else { .None } }
+            if p is .Some(l) {
+                let .Some(one) = bloodstream.player.Player.open(l.url, 0.0) else { fail Stop { why: "the player would not open the light release" } }
+                one.expect_other()
+                one.set_muted(true)
+                one.play()
+                film.push(one)
+                log.say("the light release is ready")
+            }
+            continue
+        }
+        if film[0].raw_behind() is .None {
+            let ready: Option<(str, bloodstream.media.Lay)> = brought.with_mutex { mut b => match (b.good, b.lay) { (.Some(g), .Some(l)) => .Some((g.url.clone(), l.clone())), _ => .None } }
+            if ready is .Some((url, lay)) {
+                log.say("the good release is ready, and ${(lay.share * 100.0).to_u64()} % of it lies beside the light one, with ${lay.cuts.len()} cuts, ${thousandths(lay.spans[0].later)} ms later and ${(lay.louder * 100.0).to_u64()} % as loud")
+                let _ = film[0].join(url, lay, false)
+                if !eye.is_empty() { eye[0].know(lay.cuts) }
+            }
+        }
+        film[0].tend()
+        share_line(mut film[0], e)
+        look_on(mut eye, film[0], log)
+        let film_now = film[0].time()
+        brought.with_mutex { mut b => b.film = film_now }
+        if log.notes && std.perf.now_ns() - told > 1_000_000_000 { told = std.perf.now_ns(); log.say("    ${film[0].words()}${line_words(e)}") }
+        if film[0].state() is .Failed(why) { fail Stop { why: "the player failed: $why" } }
+        let (clock, seen_at) = (film[0].time(), std.perf.now_ns())
+        if was is .Some((t, then)) {
+            let off = clock - t - (seen_at - then).to_f64() / 1e9
+            if off > LEAP || clock < t - LEAP { w.leapt += (off.abs() * 1000.0).to_u64(); log.say("  the clock leapt from ${tenths(t)} to ${tenths(clock)} s: ${film[0].words()}") }
+        }
+        was = if w.picture > 0 && !film[0].is_going() { .Some((clock, seen_at)) } else { .None }
+        // It stands still when it wants to play and does not, once it has begun.
+        if w.picture > 0 && film[0].state() == .Playing { ran = true }
+        if ran && film[0].state() != .Playing { if stood is .None { stood = .Some(now) } } else if stood is .Some(s) { w.still += now - s; stood = .None }
+        if film[0].picture() is .Some(pic) && !film[0].is_going() && (pic.time - to).abs() < 60.0 {
+            if w.picture == 0 { w.picture = now; log.say("  ${pic.width}x${pic.height} at ${tenths(pic.time)} s") }
+            if pic.width != width && width > 0 { log.say("  ${pic.width}x${pic.height} from ${tenths(pic.time)} s on") }
+            width = pic.width
+            if w.good == 0 && !film[0].shows_light() && film[0].raw_behind() is .Some(_) { w.good = now }
+            // A few seconds more, to see that it goes on.
+            if w.good > 0 && now > w.good + 4000 || log.soon && now > w.picture + 1500 { break }
+        }
+    }
+    if stood is .Some(s) { w.still += (std.perf.now_ns() - at) / 1_000_000 - s }
+    w
+}

@@ -1,0 +1,48 @@
+/// For how many titles “Faster jumps” finds a small release, by the rules of the app, and why there is none for the others:
+///
+///     lights <titles.tsv> <folder>
+///
+/// Each line of the first is a kind, an id, a year and a name, with tabs between them. The folder has what an add-on said of the sources of
+/// each, as `<id>.json`, and what Cinemeta says of the title, as `<id>.meta`. Nothing is asked of anybody here. `--small` and `--best` are the
+/// other sizes that somebody can choose in Settings, and `--4k` the other quality, on a line of 20 MB a second.
+namespace bloodstream.tools.lights
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() < 2 { std.sys.Stdio.eprintln("usage: lights <titles.tsv> <folder> [--4k] [--small|--best]"); return 2 }
+    let quality: bloodstream.core.Quality = if args.contains("--4k") { .P2160 } else { .P1080 }
+    let size: bloodstream.core.Size = if args.contains("--best") { .Best } else if args.contains("--small") { .Small } else { .Balanced }
+    let text = (try std.sys.Fs.read_text(args[0])).ok() ?? ""
+    let (found, all): (u64, u64) = (0, 0)
+    let whys: Vec<(str, u64)> = []
+    for line in text.split("\n") {
+        let f = line.split("\t")
+        if f.len() < 4 { continue }
+        let file = std.path.join(args[1], "${f[1].replace(":", "_")}.json")
+        let body = (try std.sys.Fs.read_text(file)).ok() ?? ""
+        let sources = (try bloodstream.sources.read_streams("Torrentio", std.bytes.of_str(body))).ok() ?? []
+        if sources.is_empty() { continue }
+        let meta = (try std.sys.Fs.read_text(std.path.join(args[1], "${f[1].split(":")[0]}.meta"))).ok() ?? ""
+        let told = match (try bloodstream.sources.read_detail(std.bytes.of_str(meta))) { .Ok(d) => minutes(d.runtime) * 60.0, .Err(_) => 0.0 }
+        let seconds = if told > 0.0 { told } else if f[0] == "series" { 2700.0 } else { 0.0 }
+        let wants = bloodstream.core.Wants { quality, size, order: ["Torrentio"], seconds, speed: 20e6 }
+        let ranked = bloodstream.core.Source.distinct(sources.clone())
+        wants.rank(mut ranked)
+        let good = ranked[0]
+        all += 1
+        let light = wants.light_for(good, ranked)
+        let why = if light is .Some(_) { "found" } else if good.facts.hdr { "the good one is in HDR" } else { "none fits" }
+        if light is .Some(_) { found += 1 }
+        match whys.find_index({ w => w.0 == why }) { .Some(i) => whys[i].1 += 1, .None => whys.push((why.clone(), 1)) }
+        let _ = try std.sys.Stdio.write_out("${f[0]}\t${f[3]}\t$why\t${ranked.len()}\t${good.bytes / 1_000_000}\t${seconds.to_u64() / 60}\t${good.seeders ?? 0}\t${match light { .Some(l) => "${l.bytes / 1_000_000}\t${l.seeders ?? 0}\t${l.name}", .None => "-\t-\t-" }}\t${good.name}\n")
+    }
+    std.sys.Stdio.eprintln("$found of $all titles have a small release. ${std.text.join(["${w.1} ${w.0}" for w in whys], ", ")}")
+    0
+}
+
+/// "108 min", as Cinemeta says it.
+priv fn minutes(runtime: str) -> f64 {
+    let n: f64 = 0.0
+    for b in std.bytes.of_str(runtime) { if b >= '0' && b <= '9' { n = n * 10.0 + (b - '0').to_f64() } else { break } }
+    if n < 1000.0 { n } else { 0.0 }
+}

@@ -25,6 +25,11 @@ pub shareable extern service Layers {
     @objc("CGColor") priv fn plain(color: mackit.base.Ref) -> mackit.base.Ref
     @objc("setBackgroundColor:") priv fn ground(layer: mackit.base.Ref, color: mackit.base.Ref)
     @objc("setCornerRadius:") priv fn round(layer: mackit.base.Ref, by: f64)
+    @objc_class("CATransaction") priv fn c_step() -> mackit.base.Ref
+    @objc("begin") priv fn begin(c: mackit.base.Ref)
+    @objc("setDisableActions:") priv fn at_once(c: mackit.base.Ref, on: u8)
+    @objc("commit") priv fn commit(c: mackit.base.Ref)
+    @objc("setZPosition:") priv fn depth(layer: mackit.base.Ref, z: f64)
     @objc("setMasksToBounds:") priv fn clip(layer: mackit.base.Ref, on: u8)
 }
 
@@ -32,28 +37,87 @@ pub shareable extern service Layers {
 priv const FOLLOWS: u64 = 2 | 16
 priv const BELOW: i64 = -1
 
-/// The film in a window, until `close`.
+/// The film where it is seen, and under it the other release of it when there are two.
+pub struct Films { priv seen: Option<Plane> = .None, priv under: Option<Plane> = .None }
+
+pub fn Films.none() -> Films { Films {} }
+
+/// A window, and all that is in it.
 @derive(Copy)
-pub struct Plane { priv view: mackit.base.Ref, priv film: mackit.base.Ref, pub host: u64 }
+pub struct Place { pub host: u64, pub root: mackit.base.Ref }
 
-/// Puts what `player`, an `AVPlayer`, plays under what the ui draws in its window `host`. None without a window, or when the ui is not
-/// made as this knows it: then its pictures have to go through the ui.
-pub fn Plane.open(host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } { plane_in(AppKit.window_of(host)?, host, player) }
+/// The window `host`. None when it is not there.
+pub fn Place.of(host: u64) -> Option<Place> needs { AppKit, Layers } { .Some(Place { host, root: Layers.content(AppKit.window_of(host)?)? }) }
 
-fn plane_in(window: mackit.base.Ref, host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } {
+/// Turn after turn: `player`, an `AVPlayer`, is seen in `place`, and `other` waits under it, ready to be seen in the same moment in which the
+/// two change places. None of them is seen without a place, or when the ui is not made as this knows it: then the pictures have to go
+/// through the ui.
+pub fn Films.tend(mut f: Films, place: Option<Place>, player: Option<mackit.base.Ref>, other: Option<mackit.base.Ref>) needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } {
+    let host = match place { .Some(p) => p.host, .None => 0 }
+    if f.seen is .Some(p) && p.host != host { f.close() }
+    let (.Some(there), .Some(now)) = (place, player) else { return }
+    if f.seen is .Some(p) && p.shows != now.address() {
+        // One release took over from the other: what lay under it is seen from now on.
+        if f.under is .Some(u) && u.shows == now.address() { u.cover(p); f.seen = .Some(u); f.under = .Some(p) } else { f.close() }
+    }
+    if f.seen is .None { f.seen = film_in(there.root, host, now) }
+    if f.under is .None && f.seen is .Some(p) && other is .Some(o) { f.under = .Some(p.beneath(o)) }
+}
+
+/// Whether macOS has a picture of it there.
+pub fn Films.are_ready(f: Films) -> bool needs { Layers } { f.seen is .Some(p) && Layers.is_ready(p.film) != 0 }
+
+pub fn Films.close(mut f: Films) needs { mackit.base.Cf, Layers } {
+    if std.mem.take(mut f.seen) is .Some(p) { p.close() }
+    if std.mem.take(mut f.under) is .Some(p) { p.close() }
+}
+
+/// One film in a window, until `close`. `room` is what all the films of the window lie in: see `film_in`.
+@derive(Copy)
+struct Plane { priv view: mackit.base.Ref, priv film: mackit.base.Ref, priv room: mackit.base.Ref, host: u64, shows: u64 }
+
+/// The film in a room of its own, between what the ui draws and the ground that the ui has under that. Only in there one film may lie deeper
+/// than another: in the window itself, whatever lies deeper than the rest goes under that ground too, and nobody sees it. None when the ui
+/// is not made as this knows it.
+fn film_in(root: mackit.base.Ref, host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
-    let root = Layers.content(window)?
     let drawn = ui_view(root)?
+    let room = Layers.framed(mackit.base.Cf.alloc(Layers.c_view()), AppKit.bounds(root))
+    Layers.layered(room, 1)
+    Layers.follow(room, FOLLOWS)
+    Layers.add(root, room, BELOW, .Some(drawn))
+    .Some(film_on(room, host, player))
+}
+
+/// Another film in the same place, under this one: nobody sees it before it covers this one.
+fn Plane.beneath(p: Plane, player: mackit.base.Ref) -> Plane needs { mackit.base.Cf, AppKit, Layers } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    film_on(mackit.base.Cf.retain(p.room), p.host, player)
+}
+
+priv fn film_on(room: mackit.base.Ref, host: u64, player: mackit.base.Ref) -> Plane needs { mackit.base.Cf, AppKit, Layers } {
     let film = mackit.base.Cf.retain(Layers.film(Layers.c_film(), player))
     // Beside a film that is narrower than the window, or lower.
     Layers.ground(film, Layers.plain(Layers.black(Layers.c_color())))
-    let view = Layers.framed(mackit.base.Cf.alloc(Layers.c_view()), AppKit.bounds(root))
+    let view = Layers.framed(mackit.base.Cf.alloc(Layers.c_view()), AppKit.bounds(room))
     Layers.put_layer(view, film)
     Layers.layered(view, 1)
     Layers.follow(view, FOLLOWS)
-    Layers.add(root, view, BELOW, .Some(drawn))
-    .Some(Plane { view, film, host })
+    Layers.add(room, view, BELOW, .None)
+    Plane { view, film, room, host, shows: player.address() }
+}
+
+/// Puts it above `other`, the other film in the same place. Both go on playing where they are, and all of it happens in one step, so there
+/// is no moment without a picture.
+fn Plane.cover(p: Plane, other: Plane) needs { Layers } {
+    Layers.begin(Layers.c_step())
+    // Without this macOS would take a quarter of a second for it.
+    Layers.at_once(Layers.c_step(), 1)
+    Layers.depth(p.film, 0.0)
+    Layers.depth(other.film, -1.0)
+    Layers.commit(Layers.c_step())
 }
 
 /// The view that the ui draws in.
@@ -64,14 +128,14 @@ priv fn ui_view(root: mackit.base.Ref) -> Option<mackit.base.Ref> needs { mackit
     .None
 }
 
-/// Whether the first picture is there.
-pub fn Plane.is_ready(p: Plane) -> bool needs { Layers } { Layers.is_ready(p.film) != 0 }
-
-pub fn Plane.close(p: Plane) needs { mackit.base.Cf, Layers } {
+fn Plane.close(p: Plane) needs { mackit.base.Cf, Layers } {
     Layers.remove(p.view)
+    // The last one takes the room along.
+    if Layers.views(p.room).count() == 0 { Layers.remove(p.room) }
     Layers.give(p.film, .None)
     mackit.base.Cf.release(p.view)
     mackit.base.Cf.release(p.film)
+    mackit.base.Cf.release(p.room)
 }
 
 /// Rounds the corners of all that is in a window.

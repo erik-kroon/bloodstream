@@ -22,7 +22,7 @@ priv fn opens(mut a: App) -> str {
 /// What was asked to open is there, and its first picture is so large.
 priv fn begins(mut a: App, picture: (u64, u64)) {
     a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(address_film("https://web")) })
-    a.saw_picture(picture)
+    let _ = a.saw_picture(picture)
 }
 
 priv fn does_not_play(mut a: App) { a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Format) }) }
@@ -98,7 +98,7 @@ test "what is inside one address is changed there, and nothing opens anew" {
     let a = plays([from_address("Web 1080p", "https://web/all.m3u8"), from_torrent("Show 2160p", "a")], (854, 356))
     a.take_inside([(1920, 798), (1280, 532), (854, 356)])
     assert offers(a) == "*Automatic (Now 480p), 4K, 1080p, 720p, 480p"
-    a.saw_picture((1920, 798))
+    let _ = a.saw_picture((1920, 798))
     assert offers(a).starts_with("*Automatic (Now 1080p)")
     a.hear(.PickQuality(.Some(.P720)))
     assert opens(mut a) == "" && a.orders == [Order.Limit(.Some((1280, 532)))] && offers(a) == "Automatic, 4K, 1080p, *720p, 480p"

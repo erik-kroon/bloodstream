@@ -1,0 +1,118 @@
+/// “Faster jumps” together with all that chooses a source: the one from last time, another quality in the middle of a film, and fakes. For
+/// somebody who watches there is one film, whichever of its two releases they see.
+namespace bloodstream
+
+/// The same releases, and one in 4K.
+priv fn four() -> Vec<bloodstream.core.Source> { let all = releases(); all.push(sized("Film 2160p x265", "d", 200, 90)); all }
+
+/// The small release is seen, and the good one is still on its way.
+priv fn small_is_seen(all: [bloodstream.core.Source]) -> App {
+    let a = started()
+    a.settings.faster = true
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: all.to_vec() })
+    light_came(mut a)
+    assert a.sees_only_light()
+    let _ = taken(mut a)
+    a
+}
+
+/// Both are there, and the good one is the film.
+priv fn both_are_there(all: [bloodstream.core.Source]) -> App {
+    let a = small_is_seen(all)
+    good_came(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    let _ = taken(mut a)
+    a
+}
+
+priv fn good_fails(mut a: App) { a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Err(.Away) }) }
+priv fn name_now(a: App) -> str { if a.watch[0].source is .Some(s) { s.name.clone() } else { "" } }
+priv fn small_opens(jobs: [Job]) -> str {
+    for j in jobs { if j is .OpenLight { source, .. } { return source.name.clone() } }
+    ""
+}
+priv fn play_again(mut a: App, all: [bloodstream.core.Source]) -> str {
+    a.hear(.CloseFilm)
+    let _ = taken(mut a)
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: all.to_vec() })
+    match opened(taken(mut a)) { .Some((name, _)) => name, .None => "" }
+}
+
+test "a fake is found out also while the small release is seen, and a small release that is one is never seen" {
+    let a = small_is_seen(releases())
+    let n = a.orders.len()
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 4, film: .Ok(bloodstream.relay.Playable { still: true, ..good_film() }) })
+    assert opened(taken(mut a)) is .Some((name, _)) && name == "Film 1080p WEB x264"
+    // The film goes on meanwhile, and nobody has to hear of it.
+    assert a.watch[0].stage is .Playing && a.sees_only_light() && a.orders.len() == n && a.notice.is_empty()
+    let b = pressed(true)
+    b.land(.Light { try_number: b.watch[0].try_number, file: 1, film: .Ok(bloodstream.relay.Playable { still: true, ..small_film() }) })
+    assert b.watch[0].stage is .Opening && !b.sees_only_light() && b.light_hash().is_empty()
+}
+
+test "a small release that stands in for those that did not play is not the film the next time" {
+    let a = small_is_seen(releases())
+    good_fails(mut a)
+    good_fails(mut a)
+    assert name_now(a) == "Film 720p x264" && a.notice.contains("smaller one")
+    a.follow(.Playing, 900.0, 6010.0)
+    assert play_again(mut a, releases()) == "Film 1080p x264" && a.watch[0].start == 900.0
+    // Whoever picks it by hand has it from then on.
+    a.hear(.PlaySource(releases()[2].clone()))
+    assert play_again(mut a, releases()) == "Film 720p x264"
+}
+
+test "a good release that was never seen does not take the place of the one from last time" {
+    let a = started()
+    a.settings.faster = true
+    let last = releases()[1].clone()
+    a.library.note(film(), bloodstream.core.Watch { video: FILM, position: 900.0, length: 6000.0, at: a.wall, source: last.key() })
+    a.hear(.Play { title: film(), video: FILM })
+    // It is not named today.
+    a.land(.Streams { base: asked(a), video: FILM, sources: [releases()[0].clone(), releases()[2].clone()] })
+    light_came(mut a)
+    a.follow(.Playing, 960.0, 6010.0)
+    assert play_again(mut a, releases()) == last.name && a.watch[0].start == 960.0
+}
+
+test "the menu of qualities says what the good release has, whatever is seen" {
+    let a = small_is_seen(four())
+    let _ = a.saw_picture((1280, 546))
+    assert offers(a) == "4K, *1080p, 720p"
+    good_came(mut a)
+    a.land(.Compared { try_number: a.watch[0].try_number, lay: .Some(ten_later()) })
+    let _ = a.saw_picture((1920, 816))
+    let _ = a.saw_picture((1280, 546), true)
+    assert offers(a) == "4K, *1080p, 720p" && name_now(a) == "Film 1080p x264"
+}
+
+test "another quality has the small release beside it too, and when it does not play the film goes back" {
+    let a = both_are_there(four())
+    a.watch[0].time = 1200.0
+    a.hear(.PickQuality(.Some(.P2160)))
+    let jobs = taken(mut a)
+    assert opened(jobs) is .Some((name, _)) && name == "Film 2160p x265" && small_opens(jobs) == "Film 720p x264"
+    light_came(mut a)
+    assert a.sees_only_light() && a.watch[0].start == 1200.0
+    good_fails(mut a)
+    assert opened(taken(mut a)) is .Some((name, _)) && name == "Film 1080p x264" && a.notice.contains("Back to 1080p")
+}
+
+test "a small release that another add-on names later is still fetched, but not for whoever chose a sound" {
+    for chose in [false, true] {
+        let a = started()
+        a.settings.faster = true
+        a.settings.addons.push(bloodstream.core.Addon { base: "https://slow", name: "Slow", streams: true })
+        a.library.note(film(), bloodstream.core.Watch { video: FILM, position: 900.0, length: 6000.0, at: a.wall, source: releases()[0].key() })
+        a.hear(.Play { title: film(), video: FILM })
+        a.land(.Streams { base: "https://sources", video: FILM, sources: [releases()[0].clone()] })
+        // The one from last time opens at once.
+        let jobs = taken(mut a)
+        assert opened(jobs) is .Some((name, _)) && name == "Film 1080p x264" && small_opens(jobs) == ""
+        if chose { a.open_with(releases()[0], .Some(3)) }
+        a.land(.Streams { base: "https://slow", video: FILM, sources: [releases()[2].clone()] })
+        assert small_opens(taken(mut a)) == if chose { "" } else { "Film 720p x264" }
+    }
+}

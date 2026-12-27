@@ -1,0 +1,249 @@
+/// “Faster jumps”: a light release of the film is fetched beside the one that was chosen, which is called the good one here. Whichever is
+/// there first is seen. When both are, the relay says where they show the same, and from then on the player has both, and changes from one
+/// to the other by itself: see `player/duet.blood`. For everything else in the app there is one film, the good one. Whatever goes wrong
+/// with the light one, the film plays as it would without it.
+namespace bloodstream
+
+/// How far the light release is.
+@derive(Copy, Eq, Show)
+pub enum Stand {
+    /// It is not there yet.
+    Coming
+    /// It is seen, and the good one is not there yet.
+    Alone
+    /// Both are there, and it is worked out where they show the same.
+    Compared
+    /// The player has both.
+    Joined
+}
+
+pub struct Light {
+    pub source: bloodstream.core.Source
+    pub file: u32 = 0
+    pub film: Option<bloodstream.relay.Playable> = .None
+    pub part: Stand = .Coming
+    pub torrent: Option<bloodstream.engine.Torrent> = .None
+}
+
+/// A good release that nobody sends anything of for so long is given up, while the light one is seen.
+priv const LATE: u64 = 45_000_000_000
+/// The light one begins where somebody left the good one. When that turns out to be further off than this, it goes to the right place.
+priv const FAR_OFF: f64 = 8.0
+
+/// Whether a light release may be fetched beside the film that opens. Not for one that is on the disk or live, that plays elsewhere, or
+/// where the player cannot have two.
+priv fn App.may_have_light(a: App) -> bool {
+    let w = a.watch[0]
+    a.settings.faster && a.can.pair && a.settings.screen == .Here && !w.is_live() && w.there is .None && !(w.air is .There) && a.kept_source(w.video) is .None
+}
+
+/// Looks for a light release to go with the source that opens, and has it fetched too. A source that is known from last time opens before
+/// every add-on has answered, so it is looked for once more with each answer.
+pub fn App.look_for_light(mut a: App) {
+    if !a.is_watching() || !a.watch[0].seeks_light || !(a.watch[0].stage is .Opening | .Playing) || !a.may_have_light() { return }
+    let .Some(source) = a.watch[0].source.clone() else { return }
+    let .Some(s) = a.wants().light_for(source, a.watch[0].sources) else { return }
+    a.watch[0].seeks_light = false
+    a.watch[0].light = [Light { source: s.clone() }]
+    a.jobs.push(.OpenLight { source: s, language: a.wants_sound(), try_number: a.watch[0].try_number })
+}
+
+/// The light release is all there is to see so far.
+pub fn App.sees_only_light(a: App) -> bool { a.is_watching() && a.watch[0].light.any({ l => l.part is .Alone || l.part is .Compared && a.watch[0].good is .Some(_) }) }
+
+/// The source that is seen: what is sent to a television or kept has to be that one, with its file.
+pub fn App.seen_source(a: App) -> Option<bloodstream.core.Source> { if a.sees_only_light() { .Some(a.watch[0].light[0].source.clone()) } else { a.watch[0].source.clone() } }
+
+/// The torrent of the light release, or nothing.
+pub fn App.light_hash(a: App) -> str { if a.is_watching() && a.watch[0].light.len() > 0 { a.watch[0].light[0].source.hash.clone() } else { "" } }
+
+/// The relay has looked at the light release, or could not. Nobody hears of one that will not do.
+pub fn App.take_light(mut a: App, try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble>) {
+    if !a.is_watching() || a.watch[0].try_number != try_number || a.watch[0].light.is_empty() || !(a.watch[0].light[0].part is .Coming) { return }
+    let .Ok(p) = film else { a.watch[0].light = []; return }
+    // It would be the first thing that somebody sees, and nothing moves in it.
+    if p.still { a.watch[0].light = []; return }
+    a.watch[0].light[0].file = file
+    a.watch[0].light[0].film = .Some(p.clone())
+    if a.watch[0].stage is .Opening {
+        // One in another language than the person wants waits: perhaps the good one has no other either.
+        if are_apart(spoken_in(p), a.wants_sound()) { return }
+        a.watch[0].light[0].part = .Alone
+        a.begin_film(file, p)
+    } else if a.watch[0].stage is .Playing { a.compare_both() }
+}
+
+/// The good release began. A light one that was there before and waited for it joins now.
+pub fn App.bring_light(mut a: App) {
+    if a.watch[0].stage is .Playing && a.watch[0].light.any({ l => l.part is .Coming && l.film is .Some(_) }) { a.compare_both() }
+}
+
+/// The language that is heard in a film, as its file says.
+priv fn spoken_in(p: bloodstream.relay.Playable) -> str { language_of(p.sounds, p.sound) }
+
+/// Whether two languages are surely not the same. One that nobody knows is like no other, not even like itself.
+priv fn are_apart(a: str, b: str) -> bool {
+    bloodstream.relay.same_language(a, a) && bloodstream.relay.same_language(b, b) && !bloodstream.relay.same_language(a, b)
+}
+
+/// The good release is there, or will not come, while the light one is seen.
+pub fn App.take_good(mut a: App, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble>) {
+    match film {
+        .Ok(p) if p.still && !a.watch[0].by_hand => a.next_good()
+        .Ok(p) => { a.watch[0].good = .Some((file, p.clone())); if a.watch[0].stage is .Playing { a.compare_both() } }
+        .Err(_) => a.next_good()
+    }
+}
+
+/// Another good release, while the light one goes on. When there is none left, the light one is the film. Whoever changed the quality gets
+/// back what played before that, as they do without a light one.
+priv fn App.next_good(mut a: App) {
+    let failed = match a.watch[0].source { .Some(s) => s.key(), .None => "" }
+    a.watch[0].failed.push(failed)
+    a.watch[0].good = .None
+    a.watch[0].torrent = .None
+    a.watch[0].by_hand = false
+    if a.go_back_to_playing() { return }
+    let light = a.watch[0].light[0].source.clone()
+    let wants = a.wants()
+    let all = [s.clone() for s in a.watch[0].sources if s.hash != light.hash]
+    wants.rank(mut all)
+    let next = a.which_source(all, (a.watch[0].title.id.clone(), a.watch[0].video.clone()), wants.failed)
+    a.tries += 1
+    a.watch[0].try_number = a.tries
+    a.watch[0].since = a.now
+    // Subtitles that are on their way are for the try before this one.
+    if a.watch[0].captions is .Outside(i) && i < a.watch[0].offered.len() && a.watch[0].lines.is_empty() { a.jobs.push(.CaptionFile { url: a.watch[0].offered[i].url.clone(), try_number: a.tries }) }
+    if next is .Some(i) && a.watch[0].failed.len() < MOST_TRIES {
+        a.watch[0].light[0].part = .Alone
+        a.watch[0].source = .Some(all[i].clone())
+        a.jobs.push(.Open { source: all[i].clone(), language: a.wants_sound(), sound: .None, try_number: a.tries })
+        return
+    }
+    a.watch[0].source = .Some(light)
+    a.watch[0].light = []
+    a.watch[0].stands_in = true
+    a.tell("The better sources didn’t play, so this is a smaller one.")
+}
+
+/// Has the relay work out where both show the same.
+priv fn App.compare_both(mut a: App) {
+    let w = a.watch[0]
+    let .Some(good) = w.source else { return }
+    let file = match w.good { .Some(g) => g.0, .None => w.file }
+    let l = w.light[0]
+    let heard: Option<bloodstream.relay.Playable> = match w.good { .Some(g) => .Some(g.1.clone()), .None => w.playable.clone() }
+    if heard is .Some(g) && l.film is .Some(p) && are_apart(spoken_in(g), spoken_in(p)) {
+        // Nobody is to hear another language in the middle of a film.
+        a.watch[0].light[0].part = .Compared
+        a.take_lay(a.watch[0].try_number, .None)
+        return
+    }
+    let pair = Pair { good: (good.hash.clone(), file), light: (l.source.hash.clone(), l.file), language: a.wants_sound(), now: w.time }
+    a.jobs.push(.Compare { pair, try_number: w.try_number })
+    a.watch[0].light[0].part = .Compared
+}
+
+/// Where both show the same, or nothing when they are not the same film after all.
+pub fn App.take_lay(mut a: App, try_number: u64, lay: Option<bloodstream.media.Lay>) {
+    if !a.is_watching() || a.watch[0].try_number != try_number || a.watch[0].light.is_empty() || !(a.watch[0].light[0].part is .Compared) { return }
+    // It went to a television meanwhile. When it is back, they are compared once more.
+    if !(a.watch[0].stage is .Playing) { a.watch[0].light[0].part = .Alone; return }
+    let good = std.mem.take(mut a.watch[0].good)
+    if good is .Some((file, p)) {
+        let time = a.watch[0].time
+        a.become_good(file, p)
+        if lay is .Some(l) {
+            a.watch[0].light[0].part = .Joined
+            a.orders.push(.Pair { url: p.url.clone(), lay: l.clone(), light: false })
+            // Somebody left the film at a place, and in the light release that is another one.
+            a.watch[0].time = l.good_near(time)
+            if a.watch[0].start > 0.0 && (a.watch[0].time - time).abs() > FAR_OFF { a.orders.push(.Seek(time)); a.watch[0].time = time }
+        } else {
+            // They have nothing in common, so what was chosen begins from here as it always did.
+            a.watch[0].light = []
+            a.orders.push(.Open { url: p.url.clone(), start: time })
+            if a.watch[0].paused { a.watch[0].paused_at = a.now; a.orders.push(.Pause) }
+        }
+        return
+    }
+    let light = a.watch[0].light[0].film.clone()
+    if lay is .Some(l) && light is .Some(p) {
+        a.watch[0].light[0].part = .Joined
+        a.orders.push(.Pair { url: p.url.clone(), lay: l.clone(), light: true })
+    } else { a.watch[0].light = [] }
+}
+
+/// From now on the film is the good release for everybody: its length, its chapters, its sounds and its subtitles.
+priv fn App.become_good(mut a: App, file: u32, p: bloodstream.relay.Playable) {
+    a.watch[0].file = file
+    a.watch[0].length = p.length
+    a.watch[0].playable = .Some(p.clone())
+    a.watch[0].last_lines = []
+    // Another file numbers its tracks in its own way, so they are chosen anew.
+    if a.watch[0].captions is .Inside(_) || a.watch[0].captions is .Made(_) && !p.listens { a.watch[0].captions = .Off; a.watch[0].said = "" }
+    // What was heard in the other one stands at its times, so it is listened to anew.
+    if a.watch[0].captions is .Made(_) { a.watch[0].lines = []; a.watch[0].said = ""; a.watch[0].making = Making { fetching: a.watch[0].making.fetching } }
+    a.choose_captions()
+}
+
+/// The light release does not play, or never began. Then the good one is waited for as if there had been no other. Whether that is so.
+pub fn App.lose_light(mut a: App) -> bool {
+    if !a.sees_only_light() { return false }
+    let good = std.mem.take(mut a.watch[0].good)
+    a.watch[0].light = []
+    a.watch[0].start = std.num.max(a.watch[0].time, 0.0)
+    a.watch[0].stage = .Opening
+    a.watch[0].since = a.now
+    a.orders.push(.Close)
+    if good is .Some((file, p)) { a.begin_film(file, p) }
+    true
+}
+
+/// Once a second while a film is there.
+pub fn App.tend_light(mut a: App) {
+    if a.watch[0].light.is_empty() { return }
+    if a.watch[0].stage is .Failed(_) | .Over { a.watch[0].light = []; return }
+    if !(a.watch[0].stage is .Opening | .Playing) { return }
+    if !a.watch[0].light.any({ l => l.torrent is .Some(t) && t.finished }) { a.jobs.push(.Status { hash: a.light_hash(), try_number: a.watch[0].try_number }) }
+    if !(a.watch[0].stage is .Playing) || !(a.watch[0].light[0].part is .Alone) { return }
+    if a.watch[0].good is .Some(_) { a.compare_both(); return }
+    if a.now - a.watch[0].since > LATE && a.has_nobody() { a.next_good() }
+}
+
+/// What the engine says of the light release. Whether it was that one.
+pub fn App.take_light_status(mut a: App, t: bloodstream.engine.Torrent) -> bool {
+    if a.watch[0].light.is_empty() || a.light_hash() != t.info_hash { return false }
+    a.watch[0].light[0].torrent = .Some(t.clone())
+    true
+}
+
+/// How many bytes a second come in for the light release: the line carries them as well.
+pub fn App.light_speed(a: App) -> u64 { if a.watch[0].light.is_empty() { 0 } else { match a.watch[0].light[0].torrent { .Some(t) => t.download_bps, .None => 0 } } }
+
+/// Two releases to be compared: each its torrent and its file, the language to hear, and where the film is now.
+@derive(Eq)
+pub struct Pair { pub good: (str, u32), pub light: (str, u32), pub language: str = "eng", pub now: f64 = 0.0 }
+
+// ---- for the workers
+
+/// Has the relay compare two releases, for as long as somebody watches them.
+fn compare_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, pair: Pair, try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+    let (good, light) = (order_for(tools, pair.good, pair.language), order_for(tools, pair.light, pair.language))
+    let lay: Option<bloodstream.media.Lay> = if good is .Some(g) && light is .Some(l) { relay.lay_out(g, l, pair.now, { => hands.wants(try_number) }) } else { .None }
+    .Compared { try_number, lay }
+}
+
+/// The file `which` of a torrent that the engine has.
+priv fn order_for(tools: Tools, which: (str, u32), language: str) -> Option<bloodstream.relay.Order> needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let known: Option<bloodstream.engine.Torrent> = (try tools.engine.torrent(which.0)).ok()
+    let t = known?
+    let i = t.files.find_index({ f => f.index == which.1 })?
+    .Some(bloodstream.relay.Order { hash: which.0.clone(), file: which.1, size: t.files[i].size, language: language.clone() })
+}
+
+/// Has the engine fetch first what the player needs most of the two torrents.
+fn first_job(tools: Tools, good: str, light: str, first: bloodstream.player.First) needs { bloodstream.engine.Sockets, std.sys.Net } {
+    let _good = (try tools.engine.lead(good, if first == .Good { .First } else { .Beside })).is_ok()
+    let _light = (try tools.engine.lead(light, match first { .LightAlone => .Only, .Light => .First, _ => .Beside })).is_ok()
+}

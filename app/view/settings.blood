@@ -94,6 +94,10 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
         choice_row(mut v, "quality", ("Picture quality", "What Play picks by itself. A lower one starts sooner on a slow connection."), worded(.Quality, ["4K", "1080p", "720p", "480p"], s.quality.words()), wide, ink)
         divider(mut v, "size line", ink)
         choice_row(mut v, "size", ("Size of the file", "Balanced looks good and starts soon. Small starts sooner and takes less room. Best picture takes the largest your connection carries."), worded(.Size, [z.words() for z in bloodstream.core.SIZES], s.size.words()), wide, ink)
+        if a.can.pair {
+            divider(mut v, "faster line", ink)
+            choice_row(mut v, "faster", ("Faster jumps", "A small copy of the film is fetched too, and shown until the good one is there. That takes up to a third more data, and more people see your address."), worded(.Faster, ["On", "Off"], if s.faster { "On" } else { "Off" }), wide, ink)
+        }
         divider(mut v, "1", ink)
         long_row(mut v, "subtitles", ("Subtitles", "Shown when a film has them in this language."), (.Subtitles, languages(.Subtitles, s.subtitles, true)), (wide, a.unfolded == .Some(.Subtitles)), ink)
         divider(mut v, "letters line", ink)

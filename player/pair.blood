@@ -1,0 +1,351 @@
+/// Two players of macOS that are one film to everybody else: a light release of it and the good one. Both run on the clock of this Mac, so
+/// that one takes over from the other without a picture or a sound lost. `duet.blood` says when. Every time that goes in or comes out is
+/// one of the good release.
+namespace bloodstream.player
+
+/// What the two have in common. The one that is seen and heard is the first of `Player.mac`.
+struct Pair {
+    lay: bloodstream.media.Lay
+    duet: Duet
+    /// Both are on their way to this place after a jump, and whichever has a picture of it first is seen. Since when the light one has.
+    race: Option<f64> = .None
+    light_there: Option<u64> = .None
+    /// When one took over. The old sound goes and the new one comes within a moment.
+    changed: Option<u64> = .None
+    changes: u64 = 0
+    /// When the good one took over from a light one that is quieter.
+    eased: Option<u64> = .None
+    /// The last picture of the one behind, for when it is seen next.
+    next: Option<Picture> = .None
+    /// The one behind is ready to start without a delay.
+    rolled: bool = false
+    /// One of the two does not play. The other goes on alone, on the same clock.
+    alone: bool = false
+    /// How far ahead the light one reads, and since when it is seen.
+    light_reads: f64 = 0.0
+    light_since: Option<u64> = .None
+    /// Since when the good one stands still because it has no more.
+    dry: Option<u64> = .None
+}
+
+/// The change from one sound to the other. Shorter than this can be heard as a click.
+priv const FADE_NS: u64 = 40_000_000
+/// How long it takes until the good one is as loud as it should be, after a light one that was quieter.
+priv const EASE_NS: u64 = 4_000_000_000
+/// So long the light release waits with its picture after a jump when the good one has the film there too and only has to show it.
+priv const GRACE_NS: u64 = 250_000_000
+/// How far ahead the light one reads while the good one is on its way, and while it is not seen, in seconds.
+priv const LIGHT_AHEAD: f64 = 10.0
+priv const LEAST_AHEAD: f64 = 3.0
+/// When the good one has not come by then, the light one reads as far ahead as any film.
+priv const SOON_NS: u64 = 25_000_000_000
+/// It has no more when it has less than this, in seconds, for so long.
+priv const DRY_FOR: f64 = 0.3
+priv const DRY_NS: u64 = 300_000_000
+
+fn nanos(seconds: f64) -> Moment { Moment { value: (seconds * 1e9).to_i64(), scale: 1_000_000_000, flags: 1, epoch: 0 } }
+
+/// The clock of this Mac, which both follow.
+priv fn host_now() -> f64 needs { Av } { Av.clock_time(Av.host_clock()).seconds() }
+
+/// Where a player is at the time `host` of this Mac.
+priv fn MacPlayer.at_host(p: MacPlayer, host: f64) -> f64 needs { Av } {
+    match Av.timebase(p.item) { .Some(own) => Av.convert(nanos(host), Av.host_clock(), own).seconds(), .None => Av.now(p.player).seconds() }
+}
+
+/// Adds the other release, at `url`, to the film that plays, which is the light one or the good one as `light` says.
+fn Player.pair_up(mut p: Player, url: str, lay: bloodstream.media.Lay, light: bool) -> bool needs { Av, mackit.base.Cf } {
+    if p.mac.len() != 1 { return false }
+    // It comes from the relay on this Mac, which needs to be told nothing else.
+    let .Some(q) = MacPlayer.open(url, 0.0, []) else { return false }
+    q.wants_play = false
+    p.mac.push(q)
+    p.pair = [Pair { lay: lay.clone(), duet: Duet { front: if light { .Good } else { .Light } } }]
+    if light { p.mac[1].be_light() }
+    Av.wait_for_more(p.mac[1].player, 0)
+    p.level()
+    true
+}
+
+/// How loud each of the two is now.
+fn Player.level(p: Player) needs { Av } {
+    if p.pair.is_empty() { p.mac[0].set_volume(p.volume); p.mac[0].set_muted(p.muted); return }
+    let q = p.pair[0]
+    let done = match q.changed { .Some(at) => std.f64.clamp((std.perf.now_ns() - at).to_f64() / FADE_NS.to_f64(), 0.0, 1.0), .None => 1.0 }
+    // A light release that is louder is turned down. One that is quieter cannot be turned up, so the good one begins as quietly as it was,
+    // and nobody notices that it gets louder.
+    let light = std.f64.min(1.0 / std.f64.max(q.lay.louder, 0.01), 1.0)
+    let good = match q.eased { .Some(at) => std.f64.min(std.f64.lerp(std.f64.min(q.lay.louder, 1.0), 1.0, std.f64.min((std.perf.now_ns() - at).to_f64() / EASE_NS.to_f64(), 1.0)), 1.0), .None => 1.0 }
+    let first = q.duet.front == .Light
+    p.mac[0].set_volume(p.volume * done * (if first { light } else { good }))
+    p.mac[1].set_volume(p.volume * (1.0 - done) * (if first { good } else { light }))
+    // On the way to another place nobody knows yet which of the two it will be.
+    p.mac[0].set_muted(p.muted || q.race is .Some(_))
+    p.mac[1].set_muted(p.muted || q.changed is .None)
+}
+
+/// Where in `p.mac` a side is.
+priv fn Player.place_of(p: Player, side: Side) -> u64 { if p.pair[0].duet.front == side { 0 } else { 1 } }
+priv fn Player.side_of(p: Player, i: u64) -> Side { if (i == 0) == (p.pair[0].duet.front == .Light) { .Light } else { .Good } }
+
+/// A time of the player `i` as one of the good release.
+fn Player.film_time(p: Player, i: u64, own: f64) -> f64 { if p.pair.is_empty() || p.side_of(i) == .Good { own } else { p.pair[0].lay.good_near(own) } }
+
+fn Player.tend_pair(mut p: Player) needs { Av, mackit.base.Cf } {
+    p.mac[0].tend()
+    p.mac[1].tend()
+    if p.pair[0].eased is .Some(at) { p.level(); if std.perf.now_ns() - at >= EASE_NS { p.pair[0].eased = .None; p.level() } }
+    if p.pair[0].changed is .Some(at) {
+        p.level()
+        if std.perf.now_ns() - at >= FADE_NS { p.pair[0].changed = .None; p.level(); p.rest_behind() }
+    }
+    if p.place_of(.Light) == 1 { p.pair[0].light_since = .None } else if p.pair[0].light_since is .None { p.pair[0].light_since = .Some(std.perf.now_ns()) }
+    p.share_reading()
+    if p.pair[0].alone { return }
+    if p.mac[1].state() is .Failed(_) { p.pair[0].alone = true; p.end_race_with(0); return }
+    if p.mac[0].state() is .Failed(_) { p.fall_back(); return }
+    if p.pair[0].race is .Some(_) { p.judge_race(); return }
+    // While one sound goes and the other comes, both run.
+    if p.pair[0].changed is .Some(_) { return }
+    if p.runs_dry() { return }
+    let seen = p.seen()
+    if !p.pair[0].rolled && p.pair[0].duet.behind is .Sent { .. } && seen.has > 0.5 {
+        p.pair[0].rolled = true
+        // It must stand still for that.
+        if Av.status(p.mac[1].item) == 1 && Av.control(p.mac[1].player) == 0 { Av.preroll(p.mac[1].player, p.mac[1].rate.to_f32(), .None) }
+    }
+    // It goes back at once: a film has a thousand cuts, and this comes with every picture.
+    let lay = std.mem.replace(mut p.pair[0].lay, bloodstream.media.Lay {})
+    let next = p.pair[0].duet.step(lay, seen)
+    p.pair[0].lay = lay
+    match next {
+        .Stay => {}
+        .Send(to) => p.send_behind(to)
+        .Start { cut } => p.start_behind(cut)
+        .Rest => p.rest_behind()
+        .Swap => p.change_over()
+    }
+}
+
+/// The good release has no more, and the light one was not ready in time. Then the film goes on with whichever has this place first.
+priv fn Player.runs_dry(mut p: Player) -> bool needs { Av, mackit.base.Cf } {
+    let still = p.pair[0].duet.front == .Good && p.mac[0].is_wanted() && p.mac[0].started && !p.mac[0].is_going() && Av.control(p.mac[0].player) != 2 && p.mac[0].ahead() < DRY_FOR
+    if !still { p.pair[0].dry = .None; return false }
+    let since = p.pair[0].dry ?? std.perf.now_ns()
+    p.pair[0].dry = .Some(since)
+    let film = p.mac[0].time()
+    if std.perf.now_ns() - since < DRY_NS || p.pair[0].lay.light_near(film) is .None || !p.mac[1].started { return false }
+    p.pair[0].dry = .None
+    p.head_both(film, false)
+    true
+}
+
+/// Makes a player that has not begun one for a light release. It takes no more of the line than it needs. And where it has to run at another
+/// speed it changes its pitch by that, since it was made faster or slower that way. Once it plays that is too late: macOS then sends an MP4
+/// back to where it began.
+fn MacPlayer.be_light(p: MacPlayer) needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    Av.set_pitch(p.item, mackit.base.pooled("Varispeed"))
+    Av.read_ahead(p.item, LIGHT_AHEAD)
+}
+
+/// How far ahead each of the two reads. What one fetches the other has to wait for, so the light one takes no more than it needs for as
+/// long as the good one may take over soon, and next to nothing while it is not seen.
+priv fn Player.share_reading(mut p: Player) needs { Av } {
+    let q = p.pair[0]
+    let light = p.place_of(.Light)
+    let alone = q.alone || q.light_since is .Some(at) && std.perf.now_ns() - at > SOON_NS
+    let wants = if light == 1 { LEAST_AHEAD } else if alone { AHEAD_SECONDS } else { LIGHT_AHEAD }
+    if wants == q.light_reads { return }
+    p.pair[0].light_reads = wants
+    Av.read_ahead(p.mac[light].item, wants)
+}
+
+/// How the two are, both at the same moment.
+priv fn Player.seen(p: Player) -> Seen needs { Av, mackit.base.Cf } {
+    let host = host_now()
+    let (front, behind) = (p.film_time(0, p.mac[0].at_host(host)), p.film_time(1, p.mac[1].at_host(host)))
+    let good = p.place_of(.Good)
+    Seen {
+        film: front, length: p.mac[good].length(), runs: p.mac[0].is_wanted() && !p.mac[0].is_going() && Av.control(p.mac[0].player) == 2, ahead: p.mac[0].ahead()
+        ready: p.mac[1].started, at: behind, has: p.mac[1].ahead(), off: behind - front, now: std.perf.now_ns()
+    }
+}
+
+/// Where the player `i` shows what the good release shows at `film`, and how fast it has to run there.
+priv fn Player.own_time(p: Player, i: u64, film: f64) -> Option<(f64, f64)> { if p.side_of(i) == .Good { .Some((film, 1.0)) } else { p.pair[0].lay.light_near(film) } }
+
+priv fn Player.send_behind(mut p: Player, film: f64) needs { Av } {
+    p.pair[0].rolled = false
+    let .Some((to, speed)) = p.own_time(1, film) else { return }
+    p.mac[1].set_speed(speed)
+    Av.pause(p.mac[1].player)
+    Av.seek(p.mac[1].player, nanos(to + HAIR), moment(0.0), moment(0.0))
+}
+
+/// Starts the one behind from where it waits, so that it is where the one in front is at `cut`, whatever the speed of that one.
+priv fn Player.start_behind(p: Player, cut: f64) needs { Av } {
+    let host = host_now()
+    let film = p.film_time(0, p.mac[0].at_host(host))
+    let speed = match p.own_time(0, film) { .Some((_, s)) => p.mac[0].rate / s, .None => 1.0 }
+    let from = Av.now(p.mac[1].player)
+    let start = host + (cut - film) / speed - (cut - p.film_time(1, from.seconds()))
+    // macOS ends the program when any of these is not so.
+    if Av.status(p.mac[1].item) != 1 || (from.flags & 1) == 0 || !std.f64.is_finite(start) || p.mac[1].rate <= 0.0 { return }
+    Av.wait_for_more(p.mac[1].player, 0)
+    Av.start_at(p.mac[1].player, p.mac[1].rate.to_f32(), from, nanos(start))
+}
+
+priv fn Player.rest_behind(p: Player) needs { Av } { if p.mac.len() > 1 { Av.pause(p.mac[1].player) } }
+
+/// The one behind is seen and heard from now on.
+priv fn Player.change_over(mut p: Player) needs { Av, mackit.base.Cf } {
+    p.mac.reverse()
+    p.pair[0].changes += 1
+    p.pair[0].changed = .Some(std.perf.now_ns())
+    p.pair[0].eased = if p.pair[0].duet.front == .Good && p.pair[0].lay.louder < 1.0 { .Some(std.perf.now_ns()) } else { .None }
+    p.take_front()
+    p.level()
+}
+
+/// The first of the two waits for more of the film by itself, as a player does that is alone, and the other only does what it is told.
+priv fn Player.take_front(mut p: Player) needs { Av, mackit.base.Cf } {
+    Av.wait_for_more(p.mac[0].player, 1)
+    p.mac[0].ran = true
+    if p.mac[1].is_wanted() { p.mac[0].play() }
+    p.mac[1].wants_play = false
+    p.mac[1].let_sleep()
+}
+
+/// Sends the film to `film` seconds. Where the light release has that too, both go there. `held` while somebody holds the bar: then the
+/// light one shows what is there, since it has the most of the film.
+fn Player.head_both(mut p: Player, film: f64, held: bool) needs { Av, mackit.base.Cf } {
+    let wanted = p.mac[0].is_wanted() || p.mac[1].is_wanted()
+    p.pair[0].changed = .None
+    p.pair[0].eased = .None
+    p.pair[0].light_there = .None
+    let (light, good) = (p.place_of(.Light), p.place_of(.Good))
+    let there: Option<(f64, f64)> = if p.pair[0].alone { .None } else { p.pair[0].lay.light_near(std.f64.max(film, 0.0)) }
+    let .Some((to, speed)) = there else {
+        // Only one of the two can go there.
+        let one = if p.pair[0].alone { 0 } else { good }
+        let own = match p.own_time(one, film) { .Some((t, _)) => t, .None => film }
+        p.pair[0].race = .None
+        p.bring_forward(one, film)
+        p.mac[0].wants_play = wanted
+        p.level()
+        if held { p.mac[0].look(own) } else { p.mac[0].seek(own) }
+        return
+    }
+    p.mac[light].set_speed(speed)
+    if held {
+        p.pair[0].race = .None
+        p.bring_forward(light, film)
+        p.mac[0].wants_play = wanted
+        p.level()
+        p.mac[0].look(to)
+        return
+    }
+    p.pair[0].race = .Some(film)
+    p.pair[0].duet.behind = .Idle
+    p.pair[0].light_since = .None
+    for one in mut p.mac { one.wants_play = wanted; Av.wait_for_more(one.player, 1) }
+    p.level()
+    p.mac[light].seek(to)
+    p.mac[good].seek(film)
+}
+
+/// Whether one of the two has a picture of the place that both are on their way to.
+priv fn Player.judge_race(mut p: Player) needs { Av, mackit.base.Cf } {
+    let .Some(film) = p.pair[0].race else { return }
+    let (light, good) = (p.place_of(.Light), p.place_of(.Good))
+    if p.mac[good].is_there() { p.end_race_with(good); return }
+    if !p.mac[light].is_there() { return }
+    let since = p.pair[0].light_there ?? std.perf.now_ns()
+    p.pair[0].light_there = .Some(since)
+    // The better picture is worth a moment, when all it takes is a moment.
+    if p.mac[good].ahead_of(film) > HERE && std.perf.now_ns() - since < GRACE_NS { return }
+    p.end_race_with(light)
+}
+
+priv fn Player.end_race_with(mut p: Player, winner: u64) needs { Av, mackit.base.Cf } {
+    let .Some(film) = p.pair[0].race else { return }
+    p.pair[0].race = .None
+    p.bring_forward(winner, film)
+    p.level()
+}
+
+/// Puts the player `i` in front, and has the other one stop where it is on its way to.
+priv fn Player.bring_forward(mut p: Player, i: u64, film: f64) needs { Av, mackit.base.Cf } {
+    let side = p.side_of(i)
+    if i == 1 { p.mac.reverse(); p.pair[0].changes += 1 }
+    let has = p.mac[1].ahead_of(match p.own_time(1, film) { .Some((t, _)) => t, .None => film })
+    p.pair[0].duet.arrived(side, film, has, std.perf.now_ns())
+    p.pair[0].rolled = false
+    // It must not begin to play by itself once it is there.
+    p.mac[1].course = Course {}
+    p.mac[1].wants_play = false
+    p.mac[1].let_sleep()
+    Av.pause(p.mac[1].player)
+    Av.wait_for_more(p.mac[1].player, 0)
+    Av.wait_for_more(p.mac[0].player, 1)
+}
+
+/// The one in front does not play any more, so the other one goes on from there, if it can.
+priv fn Player.fall_back(mut p: Player) needs { Av, mackit.base.Cf } {
+    if !p.mac[1].started { return }
+    let film = p.pair[0].race ?? p.film_time(0, p.mac[0].time())
+    let .Some((to, speed)) = p.own_time(1, film) else { return }
+    let wanted = p.mac[0].is_wanted()
+    p.pair[0].race = .None
+    p.bring_forward(1, film)
+    p.pair[0].alone = true
+    p.mac[0].set_speed(speed)
+    p.mac[0].wants_play = wanted
+    p.level()
+    p.mac[0].seek(to)
+}
+
+/// The picture to show now, of the one in front. The other one's are looked at too, since that is how a jump is known to have arrived.
+fn Player.pair_picture(mut p: Player) -> Option<Picture> needs { Av, mackit.base.Cf } {
+    let before = p.pair[0].changes
+    if p.pair[0].race is .Some(_) || p.pair[0].duet.behind is .Runs { .. } { if p.mac[1].picture() is .Some(pic) { p.pair[0].next = .Some(pic) } }
+    let own = p.mac[0].picture()
+    if p.pair[0].race is .Some(_) { p.judge_race() }
+    // The one that is in front since this moment has handed over its picture already.
+    if p.pair[0].changes != before && p.pair[0].next is .Some(pic) { p.pair[0].next = .None; return .Some(Picture { time: p.film_time(0, pic.time), ..pic }) }
+    match own { .Some(pic) => .Some(Picture { time: p.film_time(0, pic.time), ..pic }), .None => .None }
+}
+
+fn Player.who_first(p: Player) -> First needs { Av, mackit.base.Cf } {
+    // As long as the good one has not joined, the light one is alone and in front.
+    if p.pair.is_empty() { return first_of(.Light, p.mac[0].ahead(), !p.mac[0].started || p.mac[0].is_going() || p.mac[0].is_stuck(), p.first) }
+    // Near the end there is no more to be had.
+    let left = p.mac[0].length() - p.mac[0].clock()
+    let ahead = if left > 0.0 && p.mac[0].ahead() >= left - 1.0 { FULL } else { p.mac[0].ahead() }
+    first_of(p.pair[0].duet.front, ahead, p.pair[0].race is .Some(_) || p.mac[0].is_going() || p.mac[0].is_stuck(), p.first)
+}
+
+/// Where the film is, or where it is on its way to.
+fn Player.pair_time(p: Player) -> f64 needs { Av } {
+    if p.pair.is_empty() { return p.mac[0].time() }
+    p.pair[0].race ?? p.film_time(0, p.mac[0].time())
+}
+
+/// How long the good release is, once that is known.
+fn Player.pair_length(p: Player) -> f64 needs { Av } {
+    if p.pair.is_empty() { return p.mac[0].length() }
+    let good = p.mac[p.place_of(.Good)].length()
+    if good > 0.0 { good } else { p.mac[0].length() }
+}
+
+/// What the one behind does, for whoever wants to know why it does not take over.
+fn Player.pair_words(p: Player) -> str needs { Av, mackit.base.Cf } {
+    if p.pair.is_empty() { return "alone" }
+    let s = p.seen()
+    let what = match p.pair[0].duet.behind { .Idle => "idle", .Sent { place, cut, .. } => "sent to ${tenth(place)} for ${tenth(cut)}", .Runs { cut } => "runs until ${tenth(cut)}" }
+    "${p.pair[0].duet.front} at ${tenth(s.film)} with ${tenth(s.ahead)} s, the other $what, at ${tenth(s.at)} with ${tenth(s.has)} s${if s.runs { "" } else { ", and the film rests" }}${if s.ready { "" } else { ", not ready" }}"
+}
+
+priv fn tenth(x: f64) -> str { let t = (x * 10.0).to_i64(); "${t / 10}.${(t % 10).abs()}" }

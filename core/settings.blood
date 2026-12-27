@@ -77,6 +77,8 @@ pub struct Settings {
     pub goes_on: bool = true
     pub skips: Skips = .Ask
     pub on_top: OnTop = .Never
+    /// A light release of a film is fetched beside the good one, and seen until that is there: see `light.blood`.
+    pub faster: bool = false
     /// How loud, from 0 to 1, and where the film floated. They stay as they were left.
     pub volume: f64 = 1.0
     pub small_window: Option<Place> = .None

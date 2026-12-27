@@ -39,10 +39,12 @@ test "freed room in words" {
 test "an answer for an older try is not wanted, and one question about the torrent is out at a time" {
     {
         let h = Hands.open()
-        h.tell(4, "abc")
+        h.tell(4, "abc", "")
         assert h.is_old(.Status { hash: "abc", try_number: 3 }) && !h.is_old(.Status { hash: "abc", try_number: 4 })
         assert !h.is_old(.Manifest { base: "x" })
-        assert h.may_ask() && !h.may_ask()
+        assert h.may_ask()
+        h.asks()
+        assert !h.may_ask()
         h.asked()
         assert h.may_ask()
         assert h.unsaved(.Library, "a") && !h.unsaved(.Library, "b") && h.take_unsaved(.Library) == .Some("b")

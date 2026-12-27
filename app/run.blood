@@ -56,7 +56,7 @@ pub struct Screen {
     /// The window was put over those of other apps.
     priv on_top: bool = false
     /// The film on a layer of its own, in the window that shows it, and the last picture that went through the ui instead, and where.
-    priv plane: Option<bloodstream.window.Plane> = .None
+    priv films: bloodstream.window.Films = bloodstream.window.Films.none()
     /// Hears the media keys, Control Center and the menu, and what macOS was told of the film last, and when.
     priv ear: Option<bloodstream.wishes.Ear> = .None
     priv heard: bool = false
@@ -277,7 +277,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     // Nothing of this computer is open to the network but the film that a television plays, or is about to.
     if !a.opens_door() { relay.shut_door() }
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
-    hands.tell(try_number, hash)
+    hands.tell(try_number, hash, a.light_hash())
     a.listen_on()
     hands.tell_listen(if a.is_watching() && a.watch[0].captions is .Made(_) { a.watch[0].making.round } else { 0 })
     hands.tell_beam(a.wants_beam())
@@ -414,6 +414,11 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
                 .None => a.follow(.Failed("That address cannot be opened."), 0.0, 0.0)
             }
         }
+        .OpenLight { url, start } => {
+            obey(mut a, mut r, mut screen, .Open { url: url.clone(), start })
+            if !screen.player.is_empty() { screen.player[0].expect_other() }
+        }
+        .Pair { url, lay, light } => if !screen.player.is_empty() && !screen.player[0].join(url, lay, light) && a.is_watching() { a.watch[0].light = [] }
         .Play => if !screen.player.is_empty() { screen.player[0].play() }
         .Pause => if !screen.player.is_empty() { screen.player[0].pause() }
         .Seek(to) => if !screen.player.is_empty() { screen.player[0].seek(to); screen.sent_at = a.now }
@@ -462,7 +467,7 @@ priv fn close_player(mut screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs {
     for id in [Win.Main, .Float] { let _ = r.with_window(id) { mut w => if ui.ExternalSlot.new(FILM_SLOT) is .Some(slot) { w.clear_external(slot) } } }
 }
 
-priv fn close_plane(mut screen: Screen) needs { Computer } { if std.os.target() is .MacOs { if std.mem.take(mut screen.plane) is .Some(plane) { plane.close() } } }
+priv fn close_plane(mut screen: Screen) needs { Computer } { if std.os.target() is .MacOs { screen.films.close() } }
 
 // ---- a television with AirPlay
 
@@ -514,13 +519,10 @@ priv fn draw_picture(mut r: ui.app.Runner<Win, Msg>, id: Win, player: bloodstrea
 priv fn tend_plane(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
     if !(std.os.target() is .MacOs) { return false }
     let was = a.on_plane
-    let wanted = if screen.player.is_empty() || !a.is_watching() || !(a.watch[0].stage is .Playing) { 0 } else { r.window_handle(if a.floats() { Win.Float } else { .Main }) }
-    if screen.plane is .Some(p) && p.host != wanted {
-        p.close()
-        screen.plane = .None
-    }
-    if screen.plane is .None && wanted != 0 && screen.player[0].raw() is .Some(raw) { screen.plane = bloodstream.window.Plane.open(wanted, raw) }
-    a.on_plane = screen.plane is .Some(p) && p.is_ready()
+    let host = if screen.player.is_empty() || !a.is_watching() || !(a.watch[0].stage is .Playing) { 0 } else { r.window_handle(if a.floats() { Win.Float } else { .Main }) }
+    let (seen, other): (Option<mackit.base.Ref>, Option<mackit.base.Ref>) = if screen.player.is_empty() { (.None, .None) } else { (screen.player[0].raw(), screen.player[0].raw_behind()) }
+    screen.films.tend(if host == 0 { .None } else { bloodstream.window.Place.of(host) }, seen, other)
+    a.on_plane = screen.films.are_ready()
     a.on_plane != was
 }
 
@@ -566,13 +568,14 @@ priv fn tend_float(mut a: App, r: ui.app.Runner<Win, Msg>, mut screen: Screen) -
 priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Computer } {
     if screen.player.is_empty() { return false }
     screen.player[0].tend()
+    if screen.player[0].goes_first(false) is .Some(first) && a.is_watching() && a.watch[0].light.len() > 0 && a.watch[0].source is .Some(s) { a.jobs.push(.First { good: s.hash.clone(), light: a.light_hash(), first }) }
     if WHOLE { screen.player[0].take(wanted_tracks(a)) }
     let changed = false
     if screen.player[0].picture() is .Some(pic) {
         screen.pictures += 1
         if a.is_watching() {
             if a.watch[0].picture is .None && screen.first_picture_at == 0 { screen.first_picture_at = a.now }
-            if a.watch[0].picture != .Some((pic.width, pic.height)) { changed = true; a.saw_picture((pic.width, pic.height)) }
+            if a.saw_picture((pic.width, pic.height), screen.player[0].shows_light()) { changed = true }
         }
         screen.last = .Some(pic)
         screen.drawn_in = .None

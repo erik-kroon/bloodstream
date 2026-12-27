@@ -1,0 +1,128 @@
+/// Two releases of one film: a light one that shows a picture soon, and the good one that takes over. The relay has both files at hand,
+/// so it says where each of them is while the other is at some place: first by what their indexes say, and then to the hair by how they
+/// sound.
+namespace bloodstream.relay
+
+/// What a file says of itself, and the time in it that the player counts as 0, in ticks.
+priv struct Index { header: bloodstream.media.Header, mp4: Option<bloodstream.media.Mp4>, zero: u64 = 0 }
+
+/// So long both are listened to at once, in seconds.
+priv const LISTENS: f64 = 4.0
+/// How far from here, one after the other, since a moment can be silent. Two that cut at the same moments are heard twice at most, only to
+/// have them to the hair. Of two that are a guess, two moments have to say the same of when and how fast, this exactly.
+priv const MOMENTS: [f64; 5] = [1.0, 9.0, 17.0, 27.0, 40.0]
+priv const SAME_SOUND: f64 = 0.012
+/// Two do not go together when this many moments of them sound different.
+priv const OTHERS: u64 = 3
+/// How far apart the sounds can be of two that cut at the same moments, and of two that are a guess.
+priv const NEAR_BY: f64 = 0.25
+priv const FAR_BY: f64 = 1.5
+/// No more of a file is read to listen to it.
+priv const MOST_HEARD: u64 = 48 * 1024 * 1024
+
+/// How the light release `light` lies beside the good one `good`, when the film is at about `now` seconds. What it reads was fetched to play
+/// them, or is what the player wants next. None when that could not be read, or when the two are not the same film.
+pub fn Relay.lay_out(r: Relay, good: Order, light: Order, now: f64, keep: () -> bool) -> Option<bloodstream.media.Lay> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+    let a = (try r.index_of(good, keep)).ok()?
+    let b = (try r.index_of(light, keep)).ok()?
+    let (x, y) = (a.cuts(), b.cuts())
+    let l = bloodstream.media.Lay.of(x, y)
+    let sure = l.is_same_film()
+    // Releases from the web have their keyframes at a fixed distance. Then how many bytes the film takes from moment to moment, or how long
+    // it is, makes a guess, and only their sounds can say that the two are the same.
+    if !sure {
+        let guess = bloodstream.media.Lay.by_flow(x, y)
+        if guess is .None { guess = bloodstream.media.Lay.by_length(x, y) }
+        l = guess?
+    }
+    let reach = if sure { NEAR_BY } else { FAR_BY }
+    let before: Vec<bloodstream.media.Lay> = []
+    // The cuts of a whole film say to the thousandth how fast it is. Nothing else does.
+    let speeds: Vec<f64> = if sure { [1.0] } else { bloodstream.sound.NEAR_SPEEDS.to_vec() }
+    let others: u64 = 0
+    for i in 0..MOMENTS.len() {
+        // Two quiet moments are enough for two that cut at the same times.
+        if sure && i >= 2 && others == 0 { break }
+        let at = now + MOMENTS[i]
+        if !keep() { return .None }
+        let .Some((there, speed)) = l.light_at(at) else { continue }
+        let .Some(one) = r.listen_to(good, a, (at, 1.0, 0.0), reach, keep) else { continue }
+        // On the clock of the good one, by what is known so far.
+        let .Some(other) = r.listen_to(light, b, (there, speed, at - there / speed), reach, keep) else { continue }
+        let from = at + reach + 0.5
+        let found: bloodstream.sound.Beside = match bloodstream.sound.beside(one, other, (from, LISTENS), reach, speeds) { .Same(b) => b, .Other => { others += 1; continue }, .Unsaid => continue }
+        let heard = l.clone()
+        heard.adjust(from, found.later, found.faster, found.louder)
+        if sure || before.any({ b => b.agrees(heard, from) }) { return .Some(heard) }
+        before.push(heard)
+    }
+    // The same pictures with something else to hear, moment after moment, is the film in another language.
+    if sure && others < OTHERS { .Some(l) } else { .None }
+}
+
+/// Whether two moments say the same of where the light release is, and of how fast it runs.
+priv fn bloodstream.media.Lay.agrees(a: bloodstream.media.Lay, b: bloodstream.media.Lay, at: f64) -> bool {
+    match (a.light_at(at), b.light_at(at)) { (.Some(x), .Some(y)) => (x.0 - y.0).abs() <= SAME_SOUND && (x.1 - y.1).abs() < 0.0001, _ => false }
+}
+
+/// What is known of a file: from when it was made ready, or, for an MP4 that is handed on as it is, from its index.
+priv fn Relay.index_of(r: Relay, o: Order, keep: () -> bool) -> Index needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let known: Option<Index> = r.films.with_mutex { mut all =>
+        match all.find_index({ f => f.hash == o.hash && f.file == o.file && !f.parts.is_empty() }) {
+            // One that is repacked begins at 0 for the player, whatever its file says.
+            .Some(i) => .Some(Index { header: all[i].header.clone(), mp4: all[i].mp4.clone(), zero: all[i].parts[0].start })
+            .None => .None
+        }
+    }
+    if move known is .Some(k) { return k }
+    let first = piece_while(r.engine, o, (0, FIRST_LOOK), keep)?
+    let .Some(moov) = read_moov(r.engine, o, first, keep)? else { fail .Damaged }
+    let .Some(m) = bloodstream.media.Mp4.read(moov) else { fail .Format }
+    Index { header: m.header.clone(), mp4: .Some(m) }
+}
+
+/// The cuts of a film, on the clock of the player.
+priv fn Index.cuts(x: Index) -> bloodstream.media.Cuts {
+    let frames: Vec<bloodstream.media.Listed> = match x.mp4 { .Some(m) => m.listed(), .None => [] }
+    x.header.cuts(frames).sooner(x.zero.to_f64() * x.header.tick_ns.to_f64() / 1e9)
+}
+
+/// The frames of sound `number` in the parts of a film that lie between two times of it, in ticks, and the bytes that they are in.
+priv fn Relay.sound_between(r: Relay, o: Order, x: Index, number: u64, span: (u64, u64), keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+    let parts = x.header.parts()
+    let mine: Vec<u64> = [i for i in 0..parts.len() if parts[i].start < span.1 && parts[i].start + parts[i].length > span.0]
+    if mine.is_empty() { return ([], []) }
+    if x.mp4 is .Some(m) {
+        let all: Vec<bloodstream.media.Frame> = []
+        for i in mine { all.append_move(m.frames(parts[i], if i + 1 < parts.len() { .Some(parts[i + 1].start) } else { .None }, [number], .None)) }
+        return gather(r.engine, o, all, keep)?
+    }
+    let (first, last) = (mine[0], mine[mine.len() - 1])
+    let end = std.num.min(parts[last].to ?? o.size, parts[first].from.saturating_add(MOST_HEARD))
+    let bytes = piece_while(r.engine, o, (parts[first].from, end), keep)?
+    let skip = bloodstream.media.cluster_at(bytes) ?? 0
+    let whole = bytes.view_of()[skip..].to_vec()
+    (frames_in(whole, parts[first].from + skip)?, whole)
+}
+
+/// What is heard of a release around the time `place.0`, enough to look for a sound `reach` seconds before and after it. It runs `place.1`
+/// times as fast as the film. Its clock is made that of the film: `place.2` is added to its time once that runs evenly.
+priv fn Relay.listen_to(r: Relay, o: Order, x: Index, place: (f64, f64, f64), reach: f64, keep: () -> bool) -> Option<bloodstream.sound.Ear> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+    let (at, speed, more) = place
+    let h = x.header
+    let number = choose_sound(h, o)?
+    let t = h.tracks[h.tracks.find_index({ t => t.number == number })?].clone()
+    let source = bloodstream.sound.Source.of(t)?
+    let tick = h.tick_ns.to_f64() / 1e9
+    let (from, to) = (std.f64.max(at / tick, 0.0).to_u64() + x.zero, ((at + LISTENS + 2.0 * reach + 1.5) / tick).to_u64() + x.zero)
+    let (frames, bytes) = (try r.sound_between(o, x, number, (from, to), keep)).ok()?
+    let own: Option<bloodstream.media.Outlet> = if t.is_known() {
+        let k = frames.find_index({ f => f.track == number })?
+        (try bloodstream.media.Outlet.from_track(t, bytes[frames[k].from..frames[k].to])).ok()
+    } else { .None }
+    let units = bloodstream.media.track_units(t, own, frames, bytes, (h.tick_ns, x.zero))
+    let heard = bloodstream.sound.listen(source, units, bytes, speed)?
+    // At the time of the film that the first of it belongs to.
+    let begins = heard.begins_ns.to_f64() / 1e9
+    .Some(bloodstream.sound.Ear { samples: heard.samples, begins_ns: ((begins / speed + more) * 1e9).to_i64() })
+}

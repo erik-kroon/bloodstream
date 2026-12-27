@@ -1,0 +1,105 @@
+/// What nobody does to a film on purpose, and what a swarm does without asking, for a film of which there are two releases: see `pair.blood`.
+namespace bloodstream.tools.stream
+
+/// Numbers that look like chance and are the same each time.
+@derive(Copy)
+struct Whims { state: u64 }
+fn Whims.roll(mut w: Whims) -> f64 { w.state = w.state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (w.state >> 40).to_f64() / 16_777_216.0 }
+
+/// Lets the player get on for `seconds`, as the app's window does. The last picture that it handed out, and how often the clock went back
+/// or leapt by more than half a second without being asked.
+priv fn get_on(mut p: bloodstream.player.Player, mut eye: Vec<Eye>, e: bloodstream.engine.Engine, seconds: f64, log: Log) -> (Option<bloodstream.player.Picture>, u64) needs { std.sys.Stdio, std.sys.Net, bloodstream.engine.Sockets, Looking } {
+    let end = std.perf.now_ns() + (seconds * 1e9).to_u64()
+    let (last, leaps): (Option<bloodstream.player.Picture>, u64) = (.None, 0)
+    let was = p.time()
+    while std.perf.now_ns() < end {
+        bloodstream.player.idle(0.008)
+        p.tend()
+        share_line(mut p, e)
+        look_on(mut eye, p, log)
+        if p.picture() is .Some(pic) { last = .Some(pic) }
+        let now = p.time()
+        if now < was - 0.1 || now > was + 0.5 { leaps += 1 }
+        was = now
+    }
+    (last, leaps)
+}
+
+/// Jumps, holds the bar, pauses and plays, often before the last thing has happened. Every so often it is looked whether the film is where
+/// it was sent last, shows that place, and goes on. Whether it always did.
+fn treat_roughly(mut p: bloodstream.player.Player, mut eye: Vec<Eye>, e: bloodstream.engine.Engine, log: Log) -> bool needs { std.sys.Stdio, std.sys.Net, bloodstream.engine.Sockets, Looking } {
+    let w = Whims { state: 20_261_227 }
+    let whole = p.length()
+    let (bad, changes): (u64, u64) = (0, 0)
+    for round in 1..13u64 {
+        let done: Vec<str> = []
+        let goal = p.time()
+        for _ in 0..(3.0 + w.roll() * 12.0).to_u64() {
+            let what = w.roll()
+            if what < 0.35 { goal = w.roll() * (whole - 40.0); p.seek(goal); done.push("to ${tenths(goal)}") } else if what < 0.55 {
+                goal = std.f64.clamp(goal + (if w.roll() < 0.5 { 10.0 } else { -10.0 }), 0.0, whole - 40.0)
+                p.seek(goal)
+                done.push("by ten to ${tenths(goal)}")
+            } else if what < 0.75 {
+                for _ in 0..5u64 { goal = std.f64.clamp(goal + (w.roll() - 0.5) * 200.0, 0.0, whole - 40.0); p.look(goal); let _ = get_on(mut p, mut eye, e, 0.03 + w.roll() * 0.12, log) }
+                p.seek(goal)
+                done.push("held to ${tenths(goal)}")
+            } else if what < 0.9 { p.pause(); let _ = get_on(mut p, mut eye, e, w.roll() * 0.4, log); p.play(); done.push("paused") } else { let _ = get_on(mut p, mut eye, e, 1.5, log); goal += 1.5; done.push("watched") }
+            let began = std.perf.now_ns()
+            let _ = get_on(mut p, mut eye, e, 0.02 + w.roll() * 0.5, log)
+            goal += if p.is_going() { 0.0 } else { (std.perf.now_ns() - began).to_f64() / 1e9 }
+        }
+        // Now it is left alone. It has to arrive, and to play on evenly.
+        let since = std.perf.now_ns()
+        let there = false
+        let told = since
+        while !there && std.perf.now_ns() - since < 15_000_000_000 {
+            let (pic, _) = get_on(mut p, mut eye, e, 0.1, log)
+            if log.notes && std.perf.now_ns() - told > 500_000_000 { told = std.perf.now_ns(); log.say("      ${p.state()}, ${if p.is_going() { "on its way" } else { "there" }}: ${p.words()}${line_words(e)}") }
+            there = !p.is_going() && p.state() == .Playing && pic is .Some(x) && (x.time - p.time()).abs() < 0.3
+        }
+        let took = (std.perf.now_ns() - since) / 1_000_000
+        let from = p.time()
+        let (pic, leaps) = get_on(mut p, mut eye, e, 3.0, log)
+        let went = p.time() - from
+        let near = (from - goal).abs() < 4.0 + took.to_f64() / 1000.0
+        let good = there && near && leaps == 0 && went > 2.8 && went < 3.2 && pic is .Some(x) && (x.time - p.time()).abs() < 0.3
+        if !good { bad += 1 }
+        log.say("round $round: ${if good { "well" } else { "BAD" }}, there after ${tenths_ms(took)} s at ${tenths(from)} s for ${tenths(goal)} s, then ${tenths(went)} s went by in 3 with $leaps leaps${if good { "" } else { ". ${std.text.join(done, ", ")}. ${p.words()}${line_words(e)}" }}")
+    }
+    let _ = get_on(mut p, mut eye, e, 15.0, log)
+    changes = p.changes()
+    log.say("in short: $bad of 12 rounds went wrong, one release took over from the other $changes times, and the ${if p.shows_light() { "light" } else { "good" }} one is seen in the end")
+    bad == 0 && !p.shows_light()
+}
+
+/// Nobody sends anything of the good release for a while. The light one has to take over before the film stands still, and to give it back
+/// once the good one comes in again. Whether it did.
+fn lose_the_good_one(mut p: bloodstream.player.Player, mut eye: Vec<Eye>, e: bloodstream.engine.Engine, hash: str, log: Log) -> bool needs { std.sys.Stdio, std.sys.Net, bloodstream.engine.Sockets, Looking } fails { Stop } {
+    // At a place where next to nothing of it is here yet, and as soon as it is seen there.
+    p.seek(p.length() * 0.6)
+    let sent = std.perf.now_ns()
+    while (p.is_going() || p.shows_light()) && std.perf.now_ns() - sent < 60_000_000_000 { let _ = get_on(mut p, mut eye, e, 0.05, log) }
+    asked(try e.pause(hash))?
+    log.say("nobody has the good release any more. ${p.words()}")
+    let (still, waited): (f64, f64) = (0.0, 0.0)
+    for want_light in [true, false] {
+        let since = std.perf.now_ns()
+        let told = since
+        while p.shows_light() != want_light && std.perf.now_ns() - since < 80_000_000_000 {
+            let from = p.time()
+            let began = std.perf.now_ns()
+            let _ = get_on(mut p, mut eye, e, 0.1, log)
+            let gone = (std.perf.now_ns() - began).to_f64() / 1e9
+            still += std.f64.max(gone - (p.time() - from) - 0.05, 0.0)
+            if log.notes && std.perf.now_ns() - told > 1_000_000_000 { told = std.perf.now_ns(); log.say("    ${p.words()}${line_words(e)}") }
+        }
+        waited = (std.perf.now_ns() - since).to_f64() / 1e9
+        log.say("the ${if p.shows_light() { "light" } else { "good" }} release is seen after ${tenths(waited)} s, and the film stood still for ${tenths_ms((still * 1000.0).to_u64())} s")
+        if p.shows_light() != want_light { log.say("in short: BAD, that was the wrong one. ${p.words()}"); return false }
+        let _ = get_on(mut p, mut eye, e, 3.0, log)
+        if want_light { asked(try e.resume(hash))?; log.say("they are there again") }
+    }
+    log.say("in short: both changes came, and the film stood still for ${tenths_ms((still * 1000.0).to_u64())} s")
+    still < 0.15
+}

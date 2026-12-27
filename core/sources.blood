@@ -124,7 +124,7 @@ priv const SPARE: f64 = 2.5
 
 /// Whether it comes much faster than it plays, by how many have it and by what the line carried lately. What does not is taken as it
 /// always was, by how soon it begins.
-priv fn Source.is_smooth(s: Source, wants: Wants) -> bool {
+fn Source.is_smooth(s: Source, wants: Wants) -> bool {
     let crowd = match s.seeders { .Some(n) => if n < PLENTY { 0.0 } else { n.to_f64() * EACH }, .None => LINE }
     s.rate(wants) * SPARE <= crowd && s.is_light(wants)
 }

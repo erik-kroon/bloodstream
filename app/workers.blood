@@ -18,6 +18,8 @@ pub struct Tools {
 priv struct Now {
     try_number: u64 = 0
     hash: str = ""
+    /// The torrent of the light release beside it.
+    light: str = ""
     coming: u64 = 0
     /// Somebody still waits for the film that is got ready for a television with AirPlay.
     beam: bool = false
@@ -46,11 +48,11 @@ pub linear struct Hands {
     priv unsaved: Shared<Mutex<Unsaved>>
     priv stopping: Shared<Atomic<bool>>
     /// A question about what plays is out, and one is enough.
-    priv asking: Shared<Atomic<bool>>
+    priv asking: Shared<Atomic<u64>>
 }
 
 pub fn Hands.open() -> Hands {
-    Hands { now: Shared.new_mutex(Now {}), unsaved: Shared.new_mutex(Unsaved {}), stopping: Shared.new_atomic(false), asking: Shared.new_atomic(false) }
+    Hands { now: Shared.new_mutex(Now {}), unsaved: Shared.new_mutex(Unsaved {}), stopping: Shared.new_atomic(false), asking: Shared.new_atomic(0u64) }
 }
 
 pub fn Hands.share(h: Hands) -> Hands {
@@ -66,7 +68,7 @@ pub fn Hands.release(move h: Hands) {
 }
 
 /// Says which try plays now, and from which torrent. Answers for older tries are not wanted any more.
-pub fn Hands.tell(h: Hands, try_number: u64, hash: str) { h.now.with_mutex { mut n => n.try_number = try_number; n.hash = hash.clone() } }
+pub fn Hands.tell(h: Hands, try_number: u64, hash: str, light: str) { h.now.with_mutex { mut n => n.try_number = try_number; n.hash = hash.clone(); n.light = light.clone() } }
 
 /// Whether the film of the try `try_number` is still waited for, and the app goes on.
 pub fn Hands.wants(h: Hands, try_number: u64) -> bool { !h.is_stopping() && h.now.with_mutex { mut n => n.try_number == try_number } }
@@ -118,7 +120,7 @@ pub fn Hands.know(h: Hands, s: bloodstream.core.Source) {
 
 /// What is wanted of the engine now. A torrent whose source was never seen here is added by its name alone.
 pub fn Hands.wanted(h: Hands) -> Wanted {
-    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), next: source_of(n.sources, n.ahead), keep: source_of(n.sources, n.keep_hash), kept: n.kept.clone() } }
+    h.now.with_mutex { mut n => Wanted { playing: source_of(n.sources, n.hash), light: source_of(n.sources, n.light), next: source_of(n.sources, n.ahead), keep: source_of(n.sources, n.keep_hash), kept: n.kept.clone() } }
 }
 
 /// The source of the torrent `hash` among those that are `known`, or one by its name alone, or none for no torrent.
@@ -138,7 +140,7 @@ pub fn Hands.take_asks(h: Hands) -> (Option<u64>, bool) { h.now.with_mutex { mut
 /// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
     let (current, coming, keep) = h.now.with_mutex { mut n => (n.try_number, n.coming, n.keep) }
-    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
+    match job { .Open { try_number, .. } | .OpenLight { try_number, .. } | .Compare { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
 }
 
 pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }
@@ -150,14 +152,16 @@ pub fn Hands.unsaved(h: Hands, which: Saved, move text: str) -> bool { h.unsaved
 /// Takes the newest text of a file, to write it.
 pub fn Hands.take_unsaved(h: Hands, which: Saved) -> Option<str> { h.unsaved.with_mutex { mut u => u.take(which) } }
 
-/// Whether a question about what plays may go out now. Then it is out until a worker has the answer.
-pub fn Hands.may_ask(h: Hands) -> bool { h.asking.with { s => s.compare_exchange(false, true, .AcqRel, .Acquire).1 } }
+/// Whether questions about what plays may go out now. Each is out until a worker has its answer.
+pub fn Hands.may_ask(h: Hands) -> bool { h.asking.with { s => s.load(.Acquire) == 0 } }
+fn Hands.asks(h: Hands) { h.asking.with { s => let _ = s.fetch_add(1, .AcqRel) } }
 
-pub fn Hands.asked(h: Hands) { h.asking.with { s => s.store(false, .Release) } }
+pub fn Hands.asked(h: Hands) { h.asking.with { s => let _ = s.fetch_sub(1, .AcqRel) } }
 
 /// A question about what plays: how far the torrent is, or what the television does. The window asks every second, and the engine
-/// can take longer to answer, as it takes 4 s for a television that does not answer. So one is out until a worker has the answer,
-/// or they pile up in their lane, and an order for the television waits behind them.
+/// can take longer to answer, as it takes 4 s for a television that does not answer. So no other goes out until all of them have their
+/// answers, or they pile up in their lane, and an order for the television waits behind them. Those of one moment go together: a film
+/// can come from two torrents, and to ask only for the first would leave the other one unknown for good.
 priv fn asks_once(j: Job) -> bool { j is .Status { .. } || j is .CastStatus }
 
 /// A queue for each lane, the answers, and the bell.
@@ -175,10 +179,10 @@ pub linear struct Lanes {
     priv ringer: std.os.Fd
 }
 
-/// How many workers each lane has. The engine has six, since some can wait long for a swarm, one can listen to a channel all
-/// evening, and the pictures of subtitles cannot wait.
+/// How many workers each lane has. The engine has seven, since some can wait long for a swarm, a film can come in two releases, one can listen
+/// to a channel all evening, and the pictures of subtitles cannot wait.
 /// One listens, with all the cores.
-pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 6, .Status => 1, .Remote => 1, .Disk => 1, .Listen => 1 } }
+pub fn Lane.workers(l: Lane) -> u64 { match l { .Web => 6, .Pictures => 6, .Engine => 7, .Status => 1, .Remote => 1, .Disk => 1, .Listen => 1 } }
 
 pub fn Lanes.open() -> Lanes needs { std.sys.Unix } fails { std.sys.IoError } {
     let (bell, ringer) = std.sys.Unix.pair_nonblocking()?
@@ -212,11 +216,12 @@ priv fn Lanes.send(l: Lanes, move job: Job) {
 /// Hands every job of the turn to its lane. Saves only say that there is something to write, and the newest text waits in
 /// `hands`, so that many saves become one. A question about what plays that is still out is not asked twice.
 pub fn Lanes.hand_out(l: Lanes, move jobs: Vec<Job>, hands: Hands) {
+    let (may_ask, asked): (bool, Vec<Job>) = (hands.may_ask(), [])
     for job in move jobs {
         match move job {
             .SaveLibrary(text) => if hands.unsaved(.Library, text) { l.send(.SaveLibrary("")) }
             .SaveSettings(text) => if hands.unsaved(.Settings, text) { l.send(.SaveSettings("")) }
-            other => if !asks_once(other) || hands.may_ask() { l.send(other) }
+            other => if !asks_once(other) { l.send(other) } else if may_ask && !asked.contains(other) { hands.asks(); asked.push(other.clone()); l.send(other) }
         }
     }
 }

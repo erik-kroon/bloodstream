@@ -37,7 +37,8 @@ pub fn App.keep_this(mut a: App, title: bloodstream.core.Title, video: str) {
     let k = bloodstream.core.Kept { title: title.clone(), video: video.clone(), label: a.label_of(title, video), at: a.wall }
     if a.watch.any({ w => w.video == video }) && a.watch[0].source is .Some(s) && !s.hash.is_empty() && a.watch[0].stage is .Playing | .Casting {
         k.take_from(s)
-        k.file = .Some(a.watch[0].file)
+        // While only a small copy of it is seen, the file that plays is not one of this torrent.
+        if !a.sees_only_light() { k.file = .Some(a.watch[0].file) } else if a.watch[0].good is .Some(g) { k.file = .Some(g.0) }
     }
     let name = k.full_name()
     a.library.kept.push(k)

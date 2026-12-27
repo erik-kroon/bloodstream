@@ -19,6 +19,10 @@ pub enum Job {
     Stock { url: str }
     /// Has the engine begin with a source, and looks at its file.
     Open { source: bloodstream.core.Source, language: str, sound: Option<u64>, try_number: u64 }
+    /// The same with a light release beside it, then what the two have in common, and which of the two is fetched first: see `light.blood`.
+    OpenLight { source: bloodstream.core.Source, language: str, try_number: u64 }
+    Compare { pair: Pair, try_number: u64 }
+    First { good: str, light: str, first: bloodstream.player.First }
     Status { hash: str, try_number: u64 }
     /// Makes pictures of the subtitles of a film from `at` seconds of it on, for a film so `wide`, after a look `behind` that place: see
     /// `drawn.blood`.
@@ -94,6 +98,8 @@ pub enum Done {
     CaptionFile { url: str, try_number: u64, lines: Vec<bloodstream.media.Line> }
     Picture { url: str, pixels: Option<Pixels> }
     Opened { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
+    Light { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
+    Compared { try_number: u64, lay: Option<bloodstream.media.Lay> }
     Status { try_number: u64, torrent: bloodstream.engine.Torrent }
     Painted { of: (str, u64, u32), at: f64, made: bloodstream.relay.Painted }
     Heard { round: u64, news: Heard }
@@ -125,9 +131,9 @@ pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk, Listen }
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } | .Stock { .. } => .Pictures
-        .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
+        .Open { .. } | .OpenLight { .. } | .Compare { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
         .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } => .Status
-        .TogetherSay { .. } => .Remote
+        .TogetherSay { .. } | .First { .. } => .Remote
         .CastOrder { .. } => .Remote
         .Listen { .. } => .Listen
         .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } => .Disk

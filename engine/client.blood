@@ -30,6 +30,10 @@ pub struct Torrent {
     pub state: str = ""
     pub error: Option<str> = .None
     pub finished: bool = false
+    /// Somebody waits for a part of it, and it makes room for another torrent now: see `Engine.lead`.
+    pub waits: bool = false
+    pub held: bool = false
+    pub leads: bool = false
     pub progress_pct: f64 = 0.0
     pub downloaded_bytes: u64 = 0
     pub total_bytes: u64 = 0
@@ -89,8 +93,8 @@ pub struct Heard { pub from: str = "", pub says: str = "" }
 @derive(Eq, std.Json)
 pub struct Together { pub on: bool = false, pub peers: u32 = 0, pub heard: Vec<Heard> = [] }
 
-@derive(std.Json) priv struct TogetherOn { on: bool }
-@derive(std.Json) priv struct TogetherNow { together: bool = false }
+@derive(Copy, std.Json) priv struct TogetherOn { on: bool }
+@derive(Copy, std.Json) priv struct TogetherNow { together: bool = false }
 @derive(std.Json) priv struct TogetherSays { says: str }
 @derive(std.Json) priv struct NewPeers { peers: Vec<str> }
 
@@ -156,6 +160,13 @@ pub fn Engine.pause(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails {
 
 /// Goes on fetching it after a pause. Adding it again would not.
 pub fn Engine.resume(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/resume", "{}")? }
+
+/// How a torrent goes beside others. One that leads is fetched first, as a light release of a film that has to show a picture soon, and beside
+/// the only one nothing else is fetched.
+@derive(Copy, Eq, Show)
+pub enum Place { Beside, First, Only }
+
+pub fn Engine.lead(e: Engine, hash: str, how: Place) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("POST", "/api/v1/torrents/$hash/${match how { .Beside => "follow", .First => "lead", .Only => "hurry" }}", "{}")? }
 
 /// Lets go of a torrent and of all that was fetched of it.
 pub fn Engine.drop(e: Engine, hash: str) needs { Sockets, std.sys.Net } fails { Trouble } { let _ = e.ask("DELETE", "/api/v1/torrents/$hash?delete_files=true", "")? }

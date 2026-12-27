@@ -93,8 +93,11 @@ test "a film that is here and shows nothing is looked into, less and less often,
     // It took five seconds to come, and those do not count.
     assert c.lacks(false, 5000 * MS) == .Wait
     let looks: Vec<u64> = []
-    for i in 0..99u64 { if c.lacks(true, (5000 + i * 100) * MS) == .LookAgain { looks.push(i * 100) } }
-    assert looks.len() > 3 && looks[0] == 200 && looks[1] == 500 && looks[2] == 1100
+    let nudges: Vec<u64> = []
+    for i in 0..99u64 { match c.lacks(true, (5000 + i * 100) * MS) { .LookAgain => looks.push(i * 100), .Nudge => nudges.push(i * 100), _ => {} } }
+    assert looks.len() > 2 && looks[0] == 200 && looks[1] == 1100
+    // Once it is sent a picture further on, in case there is none where it is.
+    assert nudges == [500]
     assert c.lacks(true, 15_100 * MS) == .GoOn && !c.is_going()
 }
 

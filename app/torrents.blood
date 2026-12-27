@@ -4,10 +4,10 @@
 /// away, and says why one stopped. What to do is decided here and nothing is done: `keeper.blood` does it.
 namespace bloodstream
 
-/// What is wanted of the engine now: the film that plays, the next episode while its beginning is fetched, and one that is kept while it
+/// What is wanted of the engine now: the film that plays, a light release beside it, the next episode while its beginning is fetched, and one that is kept while it
 /// may come in. And all torrents that are kept, which are never tidied away.
 @derive(Eq)
-pub struct Wanted { pub playing: Option<bloodstream.core.Source> = .None, pub next: Option<bloodstream.core.Source> = .None, pub keep: Option<bloodstream.core.Source> = .None, pub kept: Vec<str> = [] }
+pub struct Wanted { pub playing: Option<bloodstream.core.Source> = .None, pub light: Option<bloodstream.core.Source> = .None, pub next: Option<bloodstream.core.Source> = .None, pub keep: Option<bloodstream.core.Source> = .None, pub kept: Vec<str> = [] }
 
 /// What the owner remembers from one look to the next.
 pub struct Owned {
@@ -52,7 +52,7 @@ pub fn Wanted.hashes(w: Wanted) -> Vec<str> { [s.hash.clone() for s in w.sources
 
 priv fn Wanted.sources(w: Wanted) -> Vec<bloodstream.core.Source> {
     let out: Vec<bloodstream.core.Source> = []
-    for s in [w.playing.clone(), w.next.clone(), w.keep.clone()] { if s is .Some(x) && !x.hash.is_empty() && !out.any({ o => o.hash == x.hash }) { out.push(x.clone()) } }
+    for s in [w.playing.clone(), w.light.clone(), w.next.clone(), w.keep.clone()] { if s is .Some(x) && !x.hash.is_empty() && !out.any({ o => o.hash == x.hash }) { out.push(x.clone()) } }
     out
 }
 

@@ -4,7 +4,7 @@ namespace bloodstream
 
 test "the next episode is wanted while its try is the one the window says, and its torrent is spared while it is fetched" {
     let h = Hands.open()
-    h.tell(4, "playing")
+    h.tell(4, "playing", "")
     h.tell_coming(7)
     let ahead = Job.Ahead { source: bloodstream.core.Source { name: "n", hash: "next" }, video: "v", language: "eng", playing: Played { hash: "playing", file: 0, share: 0.9 }, try_number: 7 }
     assert h.wants_coming(7) && !h.wants_coming(6) && !h.is_old(ahead) && h.wants(4) && !h.wants(3)
@@ -41,6 +41,17 @@ test "the television is asked about once while the last question is out, and wha
         let again: u64 = 0
         while l.status.try_recv() is .Ok(_) { again += 1 }
         assert again == 1
+        // A film can come from two torrents. Both are asked about at once, and nothing more until both have answered.
+        h.asked()
+        let both: [Job; 2] = [.Status { hash: "good", try_number: 0 }, .Status { hash: "light", try_number: 0 }]
+        for _ in 0..3u64 { l.hand_out(both.to_vec(), h) }
+        let said: Vec<str> = []
+        while l.status.try_recv() is .Ok(j) { if j is .Status { hash, .. } { said.push(hash.clone()) } }
+        assert said == ["good", "light"]
+        h.asked()
+        assert !h.may_ask()
+        h.asked()
+        assert h.may_ask()
         h.release()
         l.close()
     }

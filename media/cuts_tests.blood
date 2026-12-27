@@ -1,0 +1,185 @@
+/// Films that are made up here: when they cut, and what two encoders make of that.
+namespace bloodstream.media
+
+/// Numbers that look like chance and are the same each time.
+@derive(Copy)
+priv struct Dice { state: u64 }
+
+priv fn roll(mut d: Dice) -> f64 {
+    d.state = (d.state.wrapping_mul(6_364_136_223_846_793_005)).wrapping_add(1_442_695_040_888_963_407)
+    (d.state >> 40).to_f64() / 16_777_216.0
+}
+
+/// When a film of `length` seconds cuts: every four seconds or so, on a picture.
+priv fn film(seed: u64, length: f64) -> Vec<f64> {
+    let d = Dice { state: seed }
+    let out: Vec<f64> = [0.0]
+    let t: f64 = 0.0
+    while t < length { t += (((0.4 + roll(mut d) * 7.2) * 24.0).to_u64()).to_f64() / 24.0; out.push(t) }
+    out
+}
+
+/// The keyframes that an encoder makes of `cuts`: it misses a part of them, and never waits longer than `most` seconds. The times are in
+/// thousandths, as files have them.
+priv fn encoded(cuts: [f64], seed: u64, misses: f64, most: f64) -> Vec<f64> {
+    let d = Dice { state: seed }
+    let out: Vec<f64> = [0.0]
+    for c in cuts {
+        if roll(mut d) < misses { continue }
+        while c - out[out.len() - 1] > most { let last = out[out.len() - 1]; out.push(last + most) }
+        if c > out[out.len() - 1] { out.push(c) }
+    }
+    [(t * 1000.0 + 0.5).to_u64().to_f64() / 1000.0 for t in out]
+}
+
+test "two releases of a film line up, though each misses cuts that the other has" {
+    let cuts = film(1, 5400.0)
+    let a = Cuts.from(encoded(cuts, 2, 0.3, 10.0))
+    let later = [t + 12.5 for t in encoded(cuts, 3, 0.3, 5.0)]
+    let f = line_up(a, Cuts.from(later))
+    assert f.speed == 1.0 && f.share() > 0.95
+    let all = f.joined()
+    assert all.len() == 1 && std.num.max(all[0].later + 12.5, -all[0].later - 12.5) < 0.002
+}
+
+test "a release that runs faster, as on European television, is seen for what it is" {
+    let cuts = film(4, 5400.0)
+    let fast = [t * 0.95904 for t in encoded(cuts, 5, 0.3, 10.0)]
+    let f = line_up(Cuts.from(encoded(cuts, 6, 0.3, 10.0)), Cuts.from(fast))
+    assert f.speed == 1.042708333 && f.share() > 0.95
+}
+
+test "a release that lacks a scene lines up before it and after it, each at its own place" {
+    let cuts = film(7, 5400.0)
+    let shorter: Vec<f64> = []
+    for t in encoded(cuts, 8, 0.2, 10.0) { if t < 2400.0 { shorter.push(t) } else if t >= 2490.0 { shorter.push(t - 90.0) } }
+    let f = line_up(Cuts.from(encoded(cuts, 9, 0.2, 10.0)), Cuts.from(shorter))
+    let all = f.joined()
+    assert all.len() == 2
+    assert all[0].later < 0.002 && all[1].later > 89.99 && all[1].later < 90.01
+}
+
+test "two different films do not line up" {
+    for seed in 20..32u64 {
+        let f = line_up(Cuts.from(encoded(film(seed, 5400.0), 1, 0.2, 10.0)), Cuts.from(encoded(film(seed + 100, 5400.0), 2, 0.2, 10.0)))
+        assert f.share() < 0.1
+    }
+}
+
+test "keyframes that come every two seconds, whatever the film shows, say nothing" {
+    let steady = [i.to_f64() * 2.002 for i in 0..2700u64]
+    let c = Cuts.from(steady)
+    assert c.all == 2700 && c.times.is_empty() && c.beats.len() == 1
+    let f = line_up(c, c)
+    assert f.share() == 0.0 && f.hits() == 0
+}
+
+/// The frames that an encoder with a keyframe every `beat` pictures makes of `cuts`: one that draws a new picture is large, and all
+/// others are of some small size.
+priv fn frames_of(cuts: [f64], seed: u64, beat: u64) -> Vec<Listed> {
+    let d = Dice { state: seed }
+    let out: Vec<Listed> = []
+    let next: u64 = 0
+    for i in 0..(cuts[cuts.len() - 1] * 24.0).to_u64() {
+        let time = i.to_f64() / 24.0
+        let cut = next < cuts.len() && cuts[next] <= time + 0.001
+        if cut { next += 1 }
+        out.push(Listed { time, size: (if i % beat == 0 || cut { 40_000 } else { 2_000 }) + (roll(mut d) * 3000.0).to_u64(), key: i % beat == 0 })
+    }
+    out
+}
+
+test "a release with a keyframe every second is found by the sizes of its frames" {
+    let cuts = film(11, 5400.0)
+    let frames = frames_of(cuts, 12, 24)
+    let b = Cuts.from([f.time for f in frames if f.key])
+    assert b.times.is_empty() && b.is_silent(5400.0)
+    b.add_large(frames, 5400.0)
+    assert b.large > 900
+    let f = line_up(Cuts.from(encoded(cuts, 13, 0.3, 10.0)), b)
+    assert f.speed == 1.0 && f.share() > 0.95 && f.joined().len() == 1
+    // And it is still told from another film.
+    assert line_up(Cuts.from(encoded(film(14, 5400.0), 13, 0.3, 10.0)), b).share() < 0.1
+}
+
+test "frames that are all of one size add no more cuts than a film has, and none are found by them" {
+    let c = Cuts.from([i.to_f64() for i in 0..600u64])
+    c.add_large([Listed { time: i.to_f64() / 24.0, size: 0, key: i % 24 == 0 } for i in 0..14_400u64], 600.0)
+    assert c.large <= 120
+    c.add_large([], 600.0)
+    assert line_up(Cuts.from(encoded(film(1, 600.0), 1, 0.2, 10.0)), c).share() == 0.0
+}
+
+test "a file with one keyframe or none has no cuts" {
+    assert Cuts.from([]).times.is_empty() && Cuts.from([0.0]).times.is_empty()
+    assert line_up(Cuts {}, Cuts.from(film(1, 60.0))).share() == 0.0
+}
+
+// ---- the map between two releases
+
+priv fn is_near(a: Option<f64>, b: f64) -> bool { a is .Some(x) && (x - b).abs() < 0.003 }
+
+test "what a light release shows is found from the good one and back, wherever it begins and however fast it runs" {
+    let cuts = film(21, 5400.0)
+    let good = Cuts.from(encoded(cuts, 22, 0.2, 10.0))
+    // Four seconds of something else before it, and the speed of European television.
+    let l = Lay.of(good, Cuts.from([t * 0.95904 + 4.0 for t in encoded(cuts, 23, 0.2, 5.0)]))
+    assert l.is_same_film() && l.share > 0.9 && l.cuts.len() > 500
+    let .Some((at, speed)) = l.light_at(2000.0) else { fail NotFound {} }
+    assert (at - (2000.0 * 0.95904 + 4.0)).abs() < 0.003 && (speed - 0.95904).abs() < 0.00001
+    assert is_near(l.good_at(at), 2000.0) && (l.good_near(at) - 2000.0).abs() < 0.003
+    let .Some(cut) = l.next_cut(2000.0) else { fail NotFound {} }
+    assert cut >= 2000.0 && cut < 2060.0 && good.times.any({ t => t == cut })
+}
+
+test "around a scene that the light release lacks nothing is said, and before and after it the right place" {
+    let cuts = film(24, 5400.0)
+    let shorter: Vec<f64> = []
+    for t in encoded(cuts, 25, 0.1, 10.0) { if t < 2400.0 { shorter.push(t) } else if t >= 2490.0 { shorter.push(t - 90.0) } }
+    let l = Lay.of(Cuts.from(encoded(cuts, 26, 0.1, 10.0)), Cuts.from(shorter))
+    assert is_near(match l.light_at(2000.0) { .Some(p) => .Some(p.0), .None => .None }, 2000.0)
+    assert is_near(match l.light_at(3000.0) { .Some(p) => .Some(p.0), .None => .None }, 2910.0)
+    assert l.light_at(2445.0) is .None
+    // The clock goes on there as well.
+    assert (l.good_near(2300.0) - 2300.0).abs() < 0.003 && (l.good_near(2500.0) - 2590.0).abs() < 0.003
+}
+
+test "a quiet beginning belongs to the film when both releases begin with it, and not when one of them begins later" {
+    let cuts = [t + 60.0 for t in film(29, 3000.0)]
+    let same = Lay.of(Cuts.from(encoded(cuts, 30, 0.1, 100.0)), Cuts.from(encoded(cuts, 31, 0.1, 100.0)))
+    assert is_near(match same.light_at(1.0) { .Some(p) => .Some(p.0), .None => .None }, 1.0)
+    let later = Lay.of(Cuts.from(encoded(cuts, 30, 0.1, 100.0)), Cuts.from([t + 15.0 for t in encoded(cuts, 31, 0.1, 100.0)]))
+    assert later.light_at(1.0) is .None
+    assert later.light_at(100.0) == .Some((115.0, 1.0))
+}
+
+test "credits without a cut belong to the film when both releases end alike" {
+    let cuts = film(33, 3000.0)
+    let (a, b) = (Cuts.from(encoded(cuts, 34, 0.1, 100.0)), Cuts.from(encoded(cuts, 35, 0.1, 100.0)))
+    a.length = 3400.0
+    b.length = 3400.4
+    assert is_near(match Lay.of(a, b).light_at(3390.0) { .Some(p) => .Some(p.0), .None => .None }, 3390.0)
+    // One that goes on for a minute longer has something else there.
+    b.length = 3460.0
+    let l = Lay.of(a, b)
+    assert l.light_at(3390.0) is .None && is_near(match l.light_near(3390.0) { .Some(p) => .Some(p.0), .None => .None }, 3390.0)
+}
+
+test "two different films have nothing in common, and an empty map says nothing and does not fall over" {
+    let l = Lay.of(Cuts.from(encoded(film(27, 5400.0), 1, 0.2, 10.0)), Cuts.from(encoded(film(28, 5400.0), 2, 0.2, 10.0)))
+    assert !l.is_same_film() && l.share < 0.05
+    let none = Lay.of(Cuts {}, Cuts {})
+    assert !none.is_same_film() && none.light_at(1.0) is .None && none.good_at(1.0) is .None && none.good_near(7.0) == 7.0 && none.next_cut(1.0) is .None
+}
+
+test "two releases that are equally long are a guess, at the speed of either side of the ocean, and others are none" {
+    let good = Cuts { length: 5400.0 }
+    let .Some(same) = Lay.by_length(good, Cuts { length: 5400.8 }) else { fail NotFound {} }
+    assert same.light_at(100.0) == .Some((100.0, 1.0)) && same.cuts.is_empty()
+    let .Some(fast) = Lay.by_length(good, Cuts { length: 5178.8 }) else { fail NotFound {} }
+    let .Some((at, _)) = fast.light_at(1000.0) else { fail NotFound {} }
+    assert (at - 959.04).abs() < 0.01
+    assert Lay.by_length(good, Cuts { length: 5300.0 }) is .None && Lay.by_length(Cuts {}, Cuts {}) is .None
+    // Where both say how many pictures a second they have, that is the speed, and no other is tried.
+    assert Lay.by_length(Cuts { rate: 24.0, ..good.clone() }, Cuts { length: 5178.8, rate: 24.0 }) is .None
+}

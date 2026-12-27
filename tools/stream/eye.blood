@@ -1,0 +1,268 @@
+/// What a person would see, looked at sixty times a second, with no window on anybody's screen: macOS draws the layers of a window that
+/// is never shown into a picture. The film lies in there the way the app has it, by the app's own code, over a ground of a color that no
+/// film has. So a film that goes behind the window is seen at once, and so is a moment in which nothing is there.
+///
+/// Films can also carry the number of each picture in themselves, as a row of 24 black and white cells over the upper sixth: white, black,
+/// whether it is the light release, 16 bits of the number, how many of those are set, and black. Then it is seen too when a picture is
+/// missing, comes twice, or is not the one that the clock of the film says.
+namespace bloodstream.tools.stream
+
+@target(os: "macos")
+priv extern service Glass {
+    @objc_class("NSWindow") fn c_window() -> mackit.base.Ref
+    @objc("initWithContentRect:styleMask:backing:defer:") fn frame(w: mackit.base.Ref, move at: bloodstream.window.Rect, style: u64, backing: u64, later: u8) -> mackit.base.Ref
+    @objc("setContentView:") fn fill(w: mackit.base.Ref, view: mackit.base.Ref)
+    @objc_class("NSView") fn c_view() -> mackit.base.Ref
+    @objc("initWithFrame:") fn view(v: mackit.base.Ref, move at: bloodstream.window.Rect) -> mackit.base.Ref
+    @objc("setWantsLayer:") fn layered(v: mackit.base.Ref, on: u8)
+    @objc("layer") fn layer(v: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("addSubview:") fn add(v: mackit.base.Ref, new: mackit.base.Ref)
+    @objc("layoutSubtreeIfNeeded") fn arrange(v: mackit.base.Ref)
+    @objc_class("NSColor") fn c_color() -> mackit.base.Ref
+    @objc("magentaColor") fn magenta(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("CGColor") fn plain(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setBackgroundColor:") fn ground(l: mackit.base.Ref, color: mackit.base.Ref)
+    fn device() -> Option<mackit.base.Ref> = "MTLCreateSystemDefaultDevice"
+    @objc("newCommandQueue") fn queue(d: mackit.base.Ref) -> mackit.base.Ref
+    @objc("commandBuffer") fn turn(q: mackit.base.Ref) -> mackit.base.Ref
+    @objc("commit") fn go(b: mackit.base.Ref)
+    @objc("waitUntilCompleted") fn wait(b: mackit.base.Ref)
+    @objc_class("MTLTextureDescriptor") fn c_kind() -> mackit.base.Ref
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn kind(c: mackit.base.Ref, pixels: u64, wide: u64, high: u64, small: u8) -> mackit.base.Ref
+    @objc("setUsage:") fn used(k: mackit.base.Ref, how: u64)
+    @objc("setStorageMode:") fn kept(k: mackit.base.Ref, where_: u64)
+    @objc("newTextureWithDescriptor:") fn texture(d: mackit.base.Ref, kind: mackit.base.Ref) -> mackit.base.Ref
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:") fn read(t: mackit.base.Ref, to: mackit.base.Ref, row: u64, move part: Part, level: u64)
+    @objc_class("CARenderer") fn c_drawer() -> mackit.base.Ref
+    @objc("rendererWithMTLTexture:options:") fn drawer(c: mackit.base.Ref, texture: mackit.base.Ref, how: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setLayer:") fn look_at(r: mackit.base.Ref, layer: Option<mackit.base.Ref>)
+    @objc("setBounds:") fn bounds(r: mackit.base.Ref, move at: bloodstream.window.Rect)
+    @objc("beginFrameAtTime:timeStamp:") fn begin(r: mackit.base.Ref, time: f64, stamp: Option<mackit.base.Ref>)
+    @objc("addUpdateRect:") fn all_of(r: mackit.base.Ref, move at: bloodstream.window.Rect)
+    @objc("render") fn draw(r: mackit.base.Ref)
+    @objc("endFrame") fn end(r: mackit.base.Ref)
+    fn now() -> f64 = "CACurrentMediaTime"
+    @objc_class("CATransaction") fn c_step() -> mackit.base.Ref
+    @objc("flush") fn flush(c: mackit.base.Ref)
+}
+
+/// What it takes to play a film and to see it.
+bundle Looking = { bloodstream.player.Native, bloodstream.window.AppKit, bloodstream.window.Layers, Glass }
+
+/// `MTLRegion`.
+@derive(Copy) @repr(C)
+priv struct Part { x: u64, y: u64, z: u64, wide: u64, high: u64, deep: u64 }
+
+priv const WIDE: u64 = 384
+priv const HIGH: u64 = 216
+priv const CELLS: u64 = 24
+priv const RATE: f64 = 24.0
+/// A look every so often, in nanoseconds: as often as most displays show something new.
+priv const EACH_NS: u64 = 16_000_000
+
+/// What is there to see.
+@derive(Copy, Eq, Show)
+enum Sight {
+    /// The ground of the window: no film is there.
+    Nothing
+    Dark
+    Film
+    /// The picture with this number, of the light release or the good one.
+    Numbered { light: bool, number: u64 }
+}
+
+/// What was wrong with all that was seen so far, in thousandths of a second and in pictures.
+@derive(Copy, Eq, Show)
+struct Faults {
+    looks: u64 = 0
+    numbered: u64 = 0
+    /// So long nothing was there, after there had been something.
+    nothing: u64 = 0
+    /// So many times a picture came once more, as when the two releases are one apart. In the middle of a scene nobody sees that.
+    twice: u64 = 0
+    /// So many came after a later one, or after one of the next scene, never came, or were not what the clock says. And the longest that
+    /// one stood still.
+    back: u64 = 0
+    missing: u64 = 0
+    wrong: u64 = 0
+    still: u64 = 0
+}
+
+struct Eye {
+    priv root: mackit.base.Ref
+    priv window: mackit.base.Ref
+    priv queue: mackit.base.Ref
+    priv texture: mackit.base.Ref
+    priv drawer: mackit.base.Ref
+    priv pixels: mackit.base.Ref
+    priv films: bloodstream.window.Films = bloodstream.window.Films.none()
+    faults: Faults = Faults {}
+    /// What went wrong, in words, for the log.
+    notes: Vec<str> = []
+    /// The numbers of the pictures that scenes begin with, as far as both releases say.
+    priv cuts: Vec<u64> = []
+    priv looked: u64 = 0
+    priv began: bool = false
+    /// The last numbered picture, since when it is there, and when it was last seen.
+    priv last: Option<(u64, u64, u64)> = .None
+    /// Where somebody jumped to and when, and when that was seen.
+    priv goal: Option<(f64, u64)> = .None
+    came: Option<u64> = .None
+}
+
+/// Opens it. None without a graphics card, as in a sandbox.
+fn Eye.open() -> Option<Eye> needs { Looking } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let device = Glass.device()?
+    let drawing = mackit.base.Runtime.find_class(c"UiMetalView")?
+    let whole = bloodstream.window.Rect { x: 0.0, y: 0.0, w: WIDE.to_f64(), h: HIGH.to_f64() }
+    // Without a frame, not made before it is needed, and it never is.
+    let window = Glass.frame(mackit.base.Cf.alloc(Glass.c_window()), whole, 0, 2, 1)
+    let (root, ground, drawn) = (layered_view(Glass.c_view()), layered_view(Glass.c_view()), layered_view(drawing))
+    Glass.fill(window, root)
+    Glass.ground(Glass.layer(ground)?, Glass.plain(Glass.magenta(Glass.c_color())))
+    Glass.add(root, ground)
+    Glass.add(root, drawn)
+    Glass.arrange(root)
+    let queue = Glass.queue(device)
+    // BGRA with 8 bits each, drawn into and read by both.
+    let kind = Glass.kind(Glass.c_kind(), 80, WIDE, HIGH, 0)
+    Glass.used(kind, 5)
+    Glass.kept(kind, 0)
+    let texture = Glass.texture(device, kind)
+    let how = mackit.base.dictionary()
+    how.set(queue, mackit.base.pooled("kCARendererMetalCommandQueue"))
+    let drawer = mackit.base.Cf.retain(Glass.drawer(Glass.c_drawer(), texture, how))
+    Glass.bounds(drawer, whole)
+    .Some(Eye { root, window, queue, texture, drawer, pixels: mackit.base.Cf.calloc(WIDE * HIGH, 4) })
+}
+
+priv fn layered_view(class: mackit.base.Ref) -> mackit.base.Ref needs { mackit.base.Cf, Glass } {
+    let v = Glass.view(mackit.base.Cf.alloc(class), bloodstream.window.Rect { x: 0.0, y: 0.0, w: WIDE.to_f64(), h: HIGH.to_f64() })
+    Glass.layered(v, 1)
+    v
+}
+
+/// Where the film cuts, in seconds.
+fn Eye.know(mut e: Eye, cuts: [f64]) { e.cuts = [(c * RATE + 0.5).to_u64() for c in cuts] }
+
+/// Somebody sends the film to `to` now.
+fn Eye.jumped(mut e: Eye, to: f64) { e.goal = .Some((to, std.perf.now_ns())); e.came = .None; e.last = .None }
+
+/// Looks at what the film shows, and says what went wrong. For whoever has an eye, or none.
+fn look_on(mut eye: Vec<Eye>, p: bloodstream.player.Player, log: Log) needs { std.sys.Stdio, Looking } {
+    if eye.is_empty() { return }
+    eye[0].look(p)
+    for note in eye[0].notes { log.say(note) }
+    eye[0].notes = []
+}
+
+/// Looks at what `p` shows, if it is time again. Call it with every turn, right after the player had its own.
+fn Eye.look(mut e: Eye, p: bloodstream.player.Player) needs { Looking } {
+    if !(std.os.target() is .MacOs) { return }
+    let now = std.perf.now_ns()
+    // As the app does with every turn.
+    e.films.tend(.Some(bloodstream.window.Place { host: 1, root: e.root }), p.raw(), p.raw_behind())
+    let gone = now - e.looked
+    if gone < EACH_NS { return }
+    e.looked = now
+    let sight = e.sight()
+    e.judge(sight, p, (now, if gone > 200_000_000 { EACH_NS } else { gone }))
+}
+
+/// What macOS draws at this moment.
+priv fn Eye.sight(e: Eye) -> Sight needs { mackit.base.Cf, Glass } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    // The layers belong to the window that they are in, so what changed there is only taken over when they are given anew.
+    Glass.look_at(e.drawer, .None)
+    Glass.look_at(e.drawer, Glass.layer(e.root))
+    Glass.flush(Glass.c_step())
+    let whole = bloodstream.window.Rect { x: 0.0, y: 0.0, w: WIDE.to_f64(), h: HIGH.to_f64() }
+    Glass.begin(e.drawer, Glass.now(), .None)
+    Glass.all_of(e.drawer, whole)
+    Glass.draw(e.drawer)
+    Glass.end(e.drawer)
+    let turn = Glass.turn(e.queue)
+    Glass.go(turn)
+    Glass.wait(turn)
+    Glass.read(e.texture, e.pixels, WIDE * 4, Part { x: 0, y: 0, z: 0, wide: WIDE, high: HIGH, deep: 1 }, 0)
+    let bytes = e.pixels.bytes(WIDE * HIGH * 4)
+    for row in [HIGH / 12, HIGH - HIGH / 12] { if number_in(bytes, row) is .Some(s) { return s } }
+    let at = (HIGH / 2 * WIDE + WIDE / 2) * 4
+    let (blue, green, red) = (bytes[at], bytes[at + 1], bytes[at + 2])
+    if blue > 200 && red > 200 && green < 80 { return .Nothing }
+    if blue < 20 && red < 20 && green < 20 { .Dark } else { .Film }
+}
+
+/// The number that stands in a row of the picture.
+priv fn number_in(bytes: [u8], row: u64) -> Option<Sight> {
+    let cells: Vec<bool> = []
+    for i in 0..CELLS {
+        let at = (row * WIDE + (i * 2 + 1) * WIDE / (CELLS * 2)) * 4
+        let (blue, green, red) = (bytes[at].to_u64(), bytes[at + 1].to_u64(), bytes[at + 2].to_u64())
+        // Only true black and white count. Grey noise would be taken for a number every now and then.
+        let (most, least) = (std.num.max(std.num.max(blue, green), red), std.num.min(std.num.min(blue, green), red))
+        if least < 190 && most > 65 { return .None }
+        cells.push(least >= 190)
+    }
+    let (number, set, said): (u64, u64, u64) = (0, 0, 0)
+    for i in 0..16u64 { if cells[3 + i] { number += 1u64 << i; set += 1 } }
+    for i in 0..4u64 { if cells[19 + i] { said += 1u64 << i } }
+    if !cells[0] || cells[1] || cells[23] || said != set % 16 { return .None }
+    .Some(.Numbered { light: cells[2], number })
+}
+
+priv fn Eye.judge(mut e: Eye, sight: Sight, p: bloodstream.player.Player, when: (u64, u64)) needs { bloodstream.player.Native } {
+    let (now, gone) = when
+    e.faults.looks += 1
+    if sight is .Nothing {
+        if e.began { e.faults.nothing += gone / 1_000_000; if e.last is .Some(_) || e.faults.nothing < 40 { e.note("nothing is there", p) } }
+        e.last = .None
+        return
+    }
+    if !(sight is .Dark) { e.began = true }
+    let .Numbered { light, number } = sight else { return }
+    e.faults.numbered += 1
+    if e.goal is .Some((to, since)) && e.came is .None {
+        if (number.to_f64() / RATE - to).abs() > 1.0 { return }
+        e.came = .Some((now - since) / 1_000_000)
+    }
+    let runs = !p.is_going() && p.state() == .Playing
+    if !runs { e.last = .None; return }
+    let off = number.to_f64() - p.time() * RATE
+    if off < -3.5 || off > 2.5 { e.faults.wrong += 1; if e.faults.wrong < 12 { e.note("number $number of the ${name_of(light)} is ${tenths(off)} pictures from what the clock says", p) } }
+    if e.last is .Some((before, since, seen)) {
+        let over_a_cut = e.cuts.any({ c => c > number && c <= before })
+        if number + 1 == before && !over_a_cut { e.faults.twice += 1 } else if number < before { e.faults.back += 1; e.note("number $number of the ${name_of(light)} came after $before${if over_a_cut { ", which is another scene" } else { "" }}", p) }
+        let most = ((now - seen).to_f64() * RATE / 1e9).ceil().to_u64() + 1
+        if number > before + most { e.faults.missing += number - before - most; e.note("from $before to $number of the ${name_of(light)}", p) }
+        if number == before {
+            let still = (now - since) / 1_000_000
+            if still > 130 && e.faults.still <= 130 { e.note("number $number stands still", p) }
+            e.faults.still = std.num.max(e.faults.still, still)
+        }
+        e.last = .Some((number, if number == before { since } else { now }, now))
+    } else { e.last = .Some((number, now, now)) }
+}
+
+priv fn name_of(light: bool) -> str { if light { "light one" } else { "good one" } }
+
+priv fn Eye.note(mut e: Eye, what: str, p: bloodstream.player.Player) needs { bloodstream.player.Native } { if e.notes.len() < 60 { e.notes.push("    SEEN at ${tenths(p.time())} s: $what. ${p.words()}") } }
+
+/// Whether nobody would have noticed anything. A picture that is there three times as long as it should is the most that is allowed.
+fn Faults.are_none(f: Faults) -> bool { f.nothing == 0 && f.back == 0 && f.missing == 0 && f.wrong == 0 && f.still <= 130 }
+
+fn Faults.text(f: Faults) -> str {
+    "in ${f.looks} looks nothing was there for ${tenths_ms(f.nothing)} s; of ${f.numbered} with a number ${f.twice} came twice, ${f.back} came late, ${f.missing} are missing, ${f.wrong} were not what the clock says, and the longest stood for ${tenths_ms(f.still)} s"
+}
+
+fn Eye.close(mut e: Eye) needs { Looking } {
+    if !(std.os.target() is .MacOs) { return }
+    e.films.close()
+    Glass.look_at(e.drawer, .None)
+    mackit.base.Cf.free(e.pixels)
+    for r in [e.drawer, e.texture, e.queue, e.window] { mackit.base.Cf.release(r) }
+}

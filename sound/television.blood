@@ -38,14 +38,7 @@ pub fn television_track(t: bloodstream.media.Track) -> bloodstream.media.Track {
 /// The frames of AAC for one part, each with when it begins in ns of the film's clock: of what `r` names out of `units`, which lie in
 /// `bytes`, those that it keeps. Fewer than that is a failure, except in the `last` part, where the sound may end before the clock does.
 pub fn for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r: bloodstream.media.Recoding, last: bool) -> Vec<(Vec<u8>, i64)> needs { Codecs } fails { Balk } {
-    let mine = units[r.first..r.last]
-    let (heard, places, rate) = match s.kind {
-        .Flac => unpacked(s, mine, bytes)?
-        .Dts => floating(unpack_dts(mine, bytes))?
-        .TrueHd => floating(unpack_truehd(mine, bytes))?
-        .Mp2 => read_in_blood(s, mine, bytes)?
-        _ => if std.os.target() is .MacOs { decoded(s, mine, bytes)? } else { read_in_blood(s, mine, bytes)? }
-    }
+    let (heard, places, rate) = pcm_of(s, units[r.first..r.last], bytes)?
     let ready = at_48k(to_stereo(heard, places), 2, rate)
     let from = std.num.min(r.trim * 2, ready.len())
     let packets = if std.os.target() is .MacOs { aac_by_macos(ready[from..])? } else { aac_of(ready[from..], BITS)? }
@@ -53,6 +46,17 @@ pub fn for_television(s: Source, units: [bloodstream.media.Unit], bytes: [u8], r
     let out: Vec<(Vec<u8>, i64)> = []
     for i in r.skip..std.num.min(r.skip + r.keep, packets.len()) { out.push((packets[i].clone(), r.frame_ns(i - r.skip))) }
     out
+}
+
+/// The samples of `units`, whatever kind of sound they are, where their channels stand, and how many a second has.
+fn pcm_of(s: Source, units: [bloodstream.media.Unit], bytes: [u8]) -> (Vec<f32>, Vec<Place>, u32) needs { Codecs } fails { Balk } {
+    match s.kind {
+        .Flac => unpacked(s, units, bytes)?
+        .Dts => floating(unpack_dts(units, bytes))?
+        .TrueHd => floating(unpack_truehd(units, bytes))?
+        .Mp2 => read_in_blood(s, units, bytes)?
+        _ => if std.os.target() is .MacOs { decoded(s, units, bytes)? } else { read_in_blood(s, units, bytes)? }
+    }
 }
 
 priv fn aac_by_macos(pcm: [f32]) -> Vec<Vec<u8>> needs { Codecs } fails { Balk } {

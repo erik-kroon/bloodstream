@@ -1,0 +1,224 @@
+/// Two releases of one film, of which one is seen and heard: a light one that is there soon, and the good one. This says when the one behind
+/// gets ready, when it starts to run along, and when it takes over: the good one where the film cuts if it can, since nobody sees there that
+/// the picture gets better, and the light one when the good one is about to run dry. `pair.blood` has macOS do it.
+///
+/// Every time in here is one of the good release, in seconds, and `now` is of one clock, in nanoseconds.
+namespace bloodstream.player
+
+@derive(Copy, Eq, Show)
+enum Side { Light, Good }
+
+/// Which of the two what comes in is needed for most.
+@derive(Copy, Eq, Show)
+pub enum First {
+    Nobody
+    /// Nothing but the light one, since there is no picture yet.
+    LightAlone
+    Light
+    Good
+}
+
+/// The light one needs the line until it has this many seconds, and again once it has only so many left. Then the good one does, until it is
+/// seen and has a good deal. From then on it is the light one again: once that is all here, every jump is a short one. The good one gets
+/// the line back when it has only so much left.
+priv const FED: f64 = 12.0
+priv const HUNGRY: f64 = 7.0
+const FULL: f64 = 25.0
+priv const LESS: f64 = 18.0
+
+/// Who goes first now, when `before` did a moment ago. The one in front has `ahead` seconds, and `going` while no picture is there.
+fn first_of(front: Side, ahead: f64, going: bool, before: First) -> First {
+    if going { return .LightAlone }
+    let light = before != .Good
+    if front == .Good { return if ahead >= (if before == .Light { LESS } else { FULL }) { .Light } else { .Good } }
+    if ahead < HUNGRY || light && ahead < FED { .Light } else { .Good }
+}
+
+/// What the one behind does.
+@derive(Copy, Eq, Show)
+enum Behind {
+    Idle
+    /// It was sent to `place`, to take over at `cut`, and waits there.
+    Sent { place: f64, cut: f64, since: u64 }
+    /// It runs along, unseen, and takes over at `cut`.
+    Runs { cut: f64 }
+}
+
+/// How the two are now.
+@derive(Copy)
+struct Seen {
+    film: f64
+    length: f64 = 0.0
+    /// The film is wanted, and it is not on its way to another place.
+    runs: bool = true
+    /// How many seconds the one in front has.
+    ahead: f64 = 60.0
+    /// The one behind can be sent somewhere. Where it is, how many seconds it has from there, and how far it is from the one in front.
+    ready: bool = true
+    at: f64 = 0.0
+    has: f64 = 0.0
+    off: f64 = 0.0
+    now: u64
+}
+
+/// What has to be done with the one behind.
+@derive(Copy, Eq, Show)
+enum Step {
+    Stay
+    /// It goes to this place, and waits there.
+    Send(f64)
+    /// It starts from where it is so that both are at the same moment at `cut`.
+    Start { cut: f64 }
+    /// It is seen and heard from now on, and the other one rests.
+    Swap
+    /// It stops.
+    Rest
+}
+
+@derive(Copy)
+struct Duet {
+    front: Side
+    behind: Behind = .Idle
+    /// How far ahead of the film the good one is sent: a little more than it took the last time, and twice as far each time that was too
+    /// little. What lies before that place would only come in after the film has passed it.
+    priv lead: f64 = LEAD
+    /// How many seconds the good one has to have when it takes over. It doubles each time it ran dry, so that the two do not take turns.
+    priv store: f64 = STORE
+}
+
+/// To aim too near costs little: what has come in stays, and the next place is within it.
+priv const LEAD: f64 = 2.0
+priv const LEAST_LEAD: f64 = 1.2
+priv const MOST_LEAD: f64 = 64.0
+/// It runs along unseen for this long before it takes over, since a player needs a moment until it runs evenly.
+priv const RUN_UP: f64 = 0.5
+priv const STORE: f64 = 8.0
+/// And when it comes in this many times faster than it plays, since then there is no need for more.
+priv const FAST_STORE: f64 = 3.0
+priv const FAST: f64 = 3.0
+priv const MOST_STORE: f64 = 32.0
+/// What the light one has to have to start, and to take over. And about how soon the next change can be.
+priv const ENOUGH: f64 = 2.0
+priv const SOME: f64 = 1.0
+/// How long the good one waits for a cut. A picture that gets sharper in the middle of a shot is better than a long wait for it.
+priv const PATIENCE: f64 = 5.0
+priv const LEFT_NS: u64 = 20_000_000_000
+/// A start needs to be told this long before.
+priv const NOTICE: f64 = 0.12
+/// A place of the film is here when this much of it is.
+const HERE: f64 = 0.2
+/// It is where it was sent when it is this near.
+priv const THERE: f64 = 0.1
+/// The two are at the same moment when they are no further apart than this: less than a picture.
+priv const TOGETHER: f64 = 0.03
+/// The good one has little when the light one gets ready, and enough again when that is not needed any more.
+priv const LITTLE: f64 = 5.0
+priv const PLENTY: f64 = 9.0
+/// It is about to stop.
+priv const DRY: f64 = 0.4
+
+/// What to do now. Ask again a moment later.
+fn Duet.step(mut d: Duet, lay: bloodstream.media.Lay, s: Seen) -> Step {
+    if !s.runs || !s.ready { return d.rest() }
+    match d.front { .Light => d.rise(lay, s), .Good => d.guard(lay, s) }
+}
+
+/// The one behind stops, if it ran.
+fn Duet.rest(mut d: Duet) -> Step {
+    let ran = d.behind is .Runs { .. }
+    // Where it was sent it has something of the film by now, so that is kept in mind.
+    if ran { d.behind = .Idle }
+    if ran { .Rest } else { .Stay }
+}
+
+priv fn Duet.send(mut d: Duet, cut: f64, now: u64) -> Step {
+    let place = std.f64.max(cut - RUN_UP, 0.0)
+    d.behind = .Sent { place, cut, since: now }
+    .Send(place)
+}
+
+/// It has what it needs, this long after it was sent.
+priv fn Duet.learn(mut d: Duet, since: u64, now: u64) { d.lead = std.f64.clamp(now.saturating_sub(since).to_f64() / 1e9 * 1.1, LEAST_LEAD, MOST_LEAD) }
+
+/// Where the good one takes over, from `after` on: at a cut, or where there is none for a while, just then. Also where nobody knows
+/// whether the two show the same: the better picture is worth a step to the side.
+priv fn turning_point(lay: bloodstream.media.Lay, after: f64) -> Option<f64> {
+    if lay.next_cut(after) is .Some(cut) && cut - after <= PATIENCE { return .Some(cut) }
+    if lay.spans.is_empty() { .None } else { .Some(after) }
+}
+
+/// Up to where the good one has to have the film to take over at `cut`.
+priv fn Duet.reach(d: Duet, cut: f64, s: Seen) -> f64 {
+    let fast = d.store == STORE && match d.behind { .Sent { place, since, .. } => s.at + s.has - place > FAST * (s.now.saturating_sub(since)).to_f64() / 1e9, _ => true }
+    let store = if fast { FAST_STORE } else { d.store }
+    if s.length > 0.0 { std.f64.min(cut + store, s.length - SOME) } else { cut + store }
+}
+
+/// The light one is seen, and the good one wants to take over.
+priv fn Duet.rise(mut d: Duet, lay: bloodstream.media.Lay, s: Seen) -> Step {
+    match d.behind {
+        .Idle => match turning_point(lay, s.film + d.lead) { .Some(cut) => d.send(cut, s.now), .None => .Stay }
+        .Sent { place, cut, since } => {
+            let here = (s.at - place).abs() < THERE
+            if s.film <= place - NOTICE {
+                if !here || s.at + s.has < d.reach(cut, s) { return .Stay }
+                d.learn(since, s.now)
+                d.behind = .Runs { cut }
+                return .Start { cut }
+            }
+            // The film was there first. What came in meanwhile may reach further than the film is by now.
+            let until = if here { s.at + s.has } else { place }
+            if here && turning_point(lay, s.film + SOME) is .Some(next) && next - RUN_UP >= s.at && d.reach(next, s) <= until { d.learn(since, s.now); return d.send(next, s.now) }
+            // It is left behind for good when the film is far past all that came, for a long time. Then it is sent further ahead. Not sooner:
+            // to be sent elsewhere is to begin anew, and one large piece can take this long.
+            if s.film > until + d.lead && s.now.saturating_sub(since) > LEFT_NS {
+                d.lead = std.f64.min(d.lead * 2.0, MOST_LEAD)
+                d.behind = .Idle
+            }
+            .Stay
+        }
+        .Runs { cut } => {
+            // Sounds are laid beside each other to the hair, and then the pictures can be one apart. When the light one is ahead, it shows the
+            // new scene already while the good one still shows the old one, which nobody is to see once more.
+            if s.film < cut - 0.004 + (if lay.ahead > 0.004 { lay.ahead + 0.01 } else { 0.0 }) { return .Stay }
+            // When that does not go well, it waits where it is now, and what it has counts for the next cut.
+            d.behind = .Sent { place: s.at, cut, since: s.now }
+            if s.off.abs() > TOGETHER || s.at + s.has < d.reach(cut, s) - SOME { return .Rest }
+            d.behind = .Idle
+            d.front = .Good
+            .Swap
+        }
+    }
+}
+
+/// The good one is seen, and the light one is there in case it runs dry.
+priv fn Duet.guard(mut d: Duet, lay: bloodstream.media.Lay, s: Seen) -> Step {
+    // What is left to the end is no lack.
+    let short = s.ahead < LITTLE && !(s.length > 0.0 && s.film + s.ahead >= s.length - 1.0)
+    match d.behind {
+        .Idle => if short && !lay.spans.is_empty() { d.send(s.film + SOME + RUN_UP, s.now) } else { .Stay }
+        .Sent { place, cut, .. } => {
+            if !short || s.film > place - NOTICE { d.behind = .Idle; return .Stay }
+            if (s.at - place).abs() >= THERE || s.has < ENOUGH { return .Stay }
+            d.behind = .Runs { cut }
+            .Start { cut }
+        }
+        .Runs { .. } => {
+            if s.ahead > PLENTY { return d.rest() }
+            if s.ahead > DRY || s.off.abs() > TOGETHER || s.has < SOME { return .Stay }
+            d.front = .Light
+            d.store = std.f64.min(d.store * 2.0, MOST_STORE)
+            // It stays where it ran dry, and gets what comes in there.
+            d.behind = .Sent { place: s.film, cut: s.film, since: s.now }
+            .Swap
+        }
+    }
+}
+
+/// After a jump, the side that had a picture first is in front. `has` is how many seconds of that place the other one has by then. With some
+/// it stays there. With none it goes where the film will be once something has come in.
+fn Duet.arrived(mut d: Duet, side: Side, place: f64, has: f64, now: u64) {
+    d.front = side
+    d.store = STORE
+    d.behind = if side == .Light && has > HERE { .Sent { place, cut: place, since: now } } else { .Idle }
+}

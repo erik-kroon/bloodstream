@@ -1,0 +1,225 @@
+/// A swarm that is not there: people near and far, fast and slow, between the watching engine and the one that has the films. They are the same
+/// people each time that somebody asks for the same crowd, so a change to the engine can be tried against what it was before. A real swarm is
+/// never twice the same.
+///
+/// Each of them answers after the time that a message needs there and back, sends no faster than they can, and begins slowly, as every new
+/// connection does: with about 14 kB for each way there and back, and as much more as came through so far. As real ones do, they get to a
+/// question only when what was asked before is nearly sent, and forget one that was taken back by then. A few take a call and never say anything.
+namespace bloodstream.tools.stream
+
+/// One of them: how long a message needs there and back, in nanoseconds, how many bytes they send a second, or 0 for one who never answers.
+@derive(Copy, Eq, Show)
+struct Person { away: u64, bps: u64 }
+
+/// From 15 ms to 370 ms away, and from 60 kB to 4 MB a second. Half as far is as likely as twice as far, and so it is with how fast.
+fn crowd_of(count: u64, seed: u64) -> Vec<Person> {
+    let w = Whims { state: seed * 7919 + 1 }
+    // The first numbers of two seeds that are near to each other are alike.
+    for _ in 0..8u64 { let _ = w.roll() }
+    [person(mut w) for _ in 0..count]
+}
+
+priv fn person(mut w: Whims) -> Person {
+    let away = (15e6 * (w.roll() * 3.2).exp()).to_u64()
+    let bps = (60_000.0 * (w.roll() * 4.2).exp()).to_u64()
+    Person { away, bps: if w.roll() < 0.1 { 0 } else { bps } }
+}
+
+/// A connection of the watching engine to one of them, and on to the engine that has the films.
+priv struct Call {
+    who: Person
+    here: std.os.Fd
+    there: std.os.Fd
+    /// What the watching engine said, and when it gets there.
+    said: Vec<(u64, std.bytes.Bytes)> = []
+    heard: bool = false
+    /// What got there and is no whole message yet, and whether the greeting was among what came before.
+    part: std.bytes.Bytes
+    greeted: bool = false
+    /// The questions that they did not get to yet, and how many bytes of answers are on their way out.
+    asks: Vec<Vec<u8>> = []
+    going: u64 = 0
+    /// How much came back so far, and when more can.
+    came: u64 = 0
+    next: u64 = 0
+    over: bool = false
+}
+
+/// As much as is handed on at once.
+priv const AT_ONCE: u64 = 8 * 1024
+/// What a new connection sends before anything was confirmed.
+priv const FIRST_FLIGHT: u64 = 14_600
+
+/// How fast somebody sends when so much came through: no faster than they can, and no faster than a connection that is still so young.
+fn Person.pace(p: Person, came: u64) -> u64 { std.num.max(std.num.min(p.bps, (FIRST_FLIGHT + came).saturating_mul(1_000_000_000) / std.num.max(p.away, 1)), 1) }
+
+/// Takes the calls for each of `people` on the listener with their number, and hands them on to the engine at `seeder`, all of them together over
+/// a line of `line` bytes a second, until `stop`.
+fn be_a_crowd(people: [Person], listeners: [std.os.Fd], seeder: u16, line: u64, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
+    let calls: Vec<Call> = []
+    let free: u64 = 0
+    let turn: u64 = 0
+    let chunk = std.bytes.Bytes.with_capacity(64 * 1024)
+    for l in listeners { let _quick = (try std.sys.Net.set_nonblocking(l, true)).is_ok() }
+    while !stopped(stop) {
+        for i in 0..people.len() {
+            let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept_nonblocking(listeners[i])
+            let .Ok(here) = move came else { continue }
+            let on: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, seeder), .None)
+            match move on {
+                .Ok(there) => {
+                    let _quick = (try std.sys.Net.set_nonblocking(here, true)).is_ok() && (try std.sys.Net.set_nonblocking(there, true)).is_ok()
+                    calls.push(Call { who: people[i], here: move here, there: move there, part: std.bytes.Bytes.with_capacity(4096) })
+                }
+                .Err(_) => std.sys.Net.close_quiet(move here)
+            }
+        }
+        turn += 1
+        for k in 0..calls.len() {
+            // Nobody is always the first to get the line.
+            let i = (k + turn) % calls.len()
+            if !calls[i].over { calls[i].carry_on(mut free, line, mut chunk) }
+        }
+        std.time.sleep(std.time.nanos(500_000))
+    }
+    for c in move calls {
+        let Call { here, there, .. } = move c
+        std.sys.Net.close_quiet(move here)
+        std.sys.Net.close_quiet(move there)
+    }
+}
+
+/// What a call does in one turn. `free` is when the line has carried all that was sent so far.
+priv fn Call.carry_on(mut c: Call, mut free: u64, line: u64, mut chunk: std.bytes.Bytes) needs { std.sys.Net, std.sys.Clock } {
+    let now = std.perf.now_ns()
+    chunk.clear()
+    match heard_now(c.here, mut chunk, 64 * 1024) {
+        .Over => { c.over = true; return }
+        // The first word takes twice as long: before it comes the way there and back that opens the connection.
+        .Some => {
+            let word = std.bytes.Bytes.with_capacity(chunk.len())
+            word.push_bytes(chunk)
+            c.said.push((now + c.who.away * (if c.heard { 1 } else { 2 }), move word))
+            c.heard = true
+        }
+        .Nothing => {}
+    }
+    if c.who.bps == 0 { return }
+    while !c.said.is_empty() && c.said[0].0 <= now {
+        c.part.push_bytes(c.said[0].1)
+        let _ = c.said.remove(0) ?? return
+        if !c.read_on() { c.over = true; return }
+    }
+    if !c.answer_next() { c.over = true; return }
+    while std.num.max(c.next, free) <= now {
+        chunk.clear()
+        match heard_now(c.there, mut chunk, AT_ONCE) {
+            .Over => { c.over = true; return }
+            .Nothing => return
+            .Some => {
+                if !all_sent(c.here, chunk) { c.over = true; return }
+                c.came += chunk.len()
+                c.going = c.going.saturating_sub(chunk.len())
+                // A little is made up for when a turn came late, but not what nobody sent for a while.
+                let from = std.num.max(c.next, now.saturating_sub(5_000_000))
+                c.next = from + chunk.len() * 1_000_000_000 / c.who.pace(c.came)
+                free = std.num.max(free, now.saturating_sub(5_000_000)) + chunk.len() * 1_000_000_000 / std.num.max(line, 1)
+            }
+        }
+    }
+}
+
+/// Reads what came: questions wait their turn, one that is taken back is forgotten, and everything else goes on at once. False when nobody
+/// is there any more.
+priv fn Call.read_on(mut c: Call) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let at: u64 = 0
+    let on = std.bytes.Bytes.with_capacity(4096)
+    if !c.greeted {
+        if c.part.len() < GREETING { return true }
+        on.push_bytes(c.part.view_of()[0..GREETING])
+        at = GREETING
+        c.greeted = true
+    }
+    while at + 4 <= c.part.len() {
+        let long = torr.sys.read_u32_be(c.part, at).to_u64()
+        if at + 4 + long > c.part.len() { break }
+        let message = c.part.view_of()[at..at + 4 + long].to_vec()
+        at += 4 + long
+        let kind: u8 = if long > 0 { message[4] } else { 255 }
+        if long == 13 && (kind == ASK || kind == TAKE_BACK) {
+            // Both name the piece, where in it, and how much.
+            if kind == ASK { c.asks.push(message.clone()) } else { c.asks.retain({ a => a.view_of()[5..17] != message.view_of()[5..17] }) }
+        } else { on.push_bytes(message) }
+    }
+    let rest = c.part.view_of()[at..c.part.len()].to_vec()
+    c.part.clear()
+    c.part.push_bytes(rest)
+    on.is_empty() || all_sent(c.there, on)
+}
+priv const GREETING: u64 = 68
+priv const ASK: u8 = 6
+priv const TAKE_BACK: u8 = 8
+/// As much of the answers as takes this long lies ready to be sent, and nobody can take that back.
+priv const OUTBOX_NS: u64 = 200_000_000
+
+/// Gets to the next questions, if the outbox has room.
+priv fn Call.answer_next(mut c: Call) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let room = std.num.max(c.who.pace(c.came) / 1000 * (OUTBOX_NS / 1_000_000), 32 * 1024)
+    while !c.asks.is_empty() && c.going < room {
+        let word = std.bytes.Bytes.with_capacity(17)
+        word.push_bytes(c.asks[0])
+        c.going += torr.sys.read_u32_be(word, 13).to_u64()
+        let _ = c.asks.remove(0) ?? return true
+        if !all_sent(c.there, word) { return false }
+    }
+    true
+}
+
+priv enum Heard { Some, Nothing, Over }
+
+priv fn heard_now(from: std.os.Fd, mut into: std.bytes.Bytes, most: u64) -> Heard needs { std.sys.Net } {
+    match (try std.sys.Net.recv_upto(from, mut into, most)) {
+        .Ok(0) => .Over
+        .Ok(_) => .Some
+        .Err(e) => if e.kind == .WouldBlock { .Nothing } else { .Over }
+    }
+}
+
+/// Sends all of it, however long the other end takes to make room, up to two seconds.
+priv fn all_sent(to: std.os.Fd, bytes: std.bytes.Bytes) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let (at, until): (u64, u64) = (0, std.perf.now_ns() + 2_000_000_000)
+    while at < bytes.len() {
+        match (try std.sys.Net.send_from(to, bytes, at)) {
+            .Ok(n) => at += n
+            .Err(e) => { if e.kind != .WouldBlock || std.perf.now_ns() > until { return false }; std.time.sleep(std.time.nanos(200_000)) }
+        }
+    }
+    true
+}
+
+/// People who wait for calls, for each of so many torrents its own, torrent after torrent, and where each of them is.
+struct Crowd { people: Vec<Person>, listeners: Vec<std.os.Fd>, at: Vec<str> }
+
+fn Crowd.gather(count: u64, seed: u64, torrents: u64) -> Crowd needs { std.sys.Net } fails { Stop } {
+    let c = Crowd { people: [], listeners: [], at: [] }
+    for t in 0..torrents { c.people.append_move(crowd_of(count, seed + t * 1000)) }
+    for _ in 0..c.people.len() {
+        let l: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})
+        let .Ok(fd) = move l else { c.leave(); fail Stop { why: "nobody can be called on this Mac" } }
+        let port = (try std.sys.Net.local_port(fd)).ok() ?? 0
+        c.listeners.push(move fd)
+        c.at.push("127.0.0.1:$port")
+    }
+    c
+}
+
+/// What stands in a link after the torrent for those who have the one with this number, out of so many.
+fn Crowd.link(c: Crowd, made: bloodstream.engine.host.Made, number: u64, of: u64) -> str {
+    let each = c.at.len() / of
+    made.link(std.text.join(c.at[number * each..(number + 1) * each].to_vec(), "&x.pe="))
+}
+
+fn Crowd.leave(move c: Crowd) needs { std.sys.Net } {
+    let Crowd { listeners, .. } = move c
+    for l in move listeners { std.sys.Net.close_quiet(move l) }
+}

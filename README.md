@@ -35,6 +35,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.7, and this came after it. To have it now, build it yourself.
 
+- **Faster jumps,** on a Mac and if you turn them on: a small copy of the film shows a picture at once, wherever you jump, until the good one is there.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 
 ### Linux
@@ -94,6 +95,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 </p>
 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
+- **Jump faster still.** Turn on **Faster jumps** in **Settings**, and Bloodstream fetches a small copy of the film beside the good one. The small one is there first, at the start and after a jump, and the good one takes over some seconds later, where the film cuts if it can. Tried with a short film from real people, the first picture came after one to three and a half seconds instead of three and a half to five and a half, and 13 of 15 jumps took about a tenth of a second or less, the slowest 1.3 seconds, instead of one to two seconds. It is off to begin with, since no long film was tried yet. It takes up to a third more data. It does nothing for a film without a small copy that fits, or for one in HDR: of 53 popular titles, 48 have one if you choose **Best picture**, and 38 with **Balanced**, where a jump has less to fetch anyway.
 - **Undo a jump.** Command-Z goes back to where a far one began.
 - **Chapters** show on the bar with their names.
 - **Skip the intro or the recap** of an episode with Return. Where the file does not say where it is, a list that people make together does, for some 3,900 shows. Or have intros, recaps and credits skipped **by themselves:** choose that in **Settings**. Command-Z goes back when it was wrong.
@@ -256,7 +258,7 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
-- **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
+- **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that. With **Faster jumps** on, there are two such groups for a film, the second for its small copy.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.

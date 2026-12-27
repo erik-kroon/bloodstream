@@ -1,0 +1,175 @@
+/// Where a light release of a film is while the good one is at some place, so that one can take over from the other. The two can differ in
+/// where they begin, in speed, and by scenes that one of them lacks, so what holds at one place says nothing of another.
+namespace bloodstream.media
+
+/// A stretch of the good release, in seconds, that the light one shows as well: at `t` of the good one it is at `t * speed + later`.
+@derive(Copy, Eq, Show)
+pub struct Span { pub from: f64, pub to: f64, pub speed: f64 = 1.0, pub later: f64 = 0.0 }
+
+@derive(Eq)
+pub struct Lay {
+    pub spans: Vec<Span> = []
+    /// Where both cut, in seconds of the good release. Nobody sees there that the picture gets better.
+    pub cuts: Vec<f64> = []
+    /// How much of the good release the spans cover, from 0 to 1.
+    pub share: f64 = 0.0
+    /// How many times as loud the light one is.
+    pub louder: f64 = 1.0
+    /// How many seconds the pictures of the light one are ahead where both sound the same. Only their cuts say that, so it is 0 without any.
+    pub ahead: f64 = 0.0
+}
+
+/// Two cuts lie at the same place when they are this near to it: less than a picture.
+priv const STEADY: f64 = 0.03
+/// Fewer cuts than these at one place can be chance.
+priv const FEWEST_TOGETHER: u64 = 4
+/// Between two cuts that are further apart than this, a scene can be missing that nobody notices here.
+priv const LONGEST_SHOT: f64 = 90.0
+/// Two releases of the same film share this much of it at least. Otherwise one of them is something else.
+pub const SAME_FILM: f64 = 0.3
+
+/// Lays the light release with the cuts `light` beside the good one.
+pub fn Lay.of(good: Cuts, light: Cuts) -> Lay {
+    let f = line_up(good, light)
+    // Each cut of the light one that falls on a cut of the good one, as the time of the good one and how much later that is.
+    let pairs: Vec<(f64, f64)> = []
+    for s in f.stretches {
+        if !s.is_sure() { continue }
+        for k in first_from(light.times, s.from)..light.times.len() {
+            let t = light.times[k]
+            if t > s.to { break }
+            let by = distances(good.times, [t * f.speed], s.later)
+            if by.len() == 1 && (pairs.is_empty() || t * f.speed + by[0] > pairs[pairs.len() - 1].0) { pairs.push((t * f.speed + by[0], by[0])) }
+        }
+    }
+    let out = Lay {}
+    let i: u64 = 0
+    while i < pairs.len() {
+        let run = steady_run(pairs, i)
+        if run.len() < FEWEST_TOGETHER { i += 1; continue }
+        let offs: Vec<f64> = [pairs[k].1 for k in run]
+        offs.sort_by { a, b => by_time(a, b) }
+        let (from, to) = (pairs[run[0]].0, pairs[run[run.len() - 1]].0)
+        out.spans.push(Span { from, to, speed: 1.0 / f.speed, later: -offs[offs.len() / 2] / f.speed })
+        for k in run { out.cuts.push(pairs[k].0) }
+        i = run[run.len() - 1] + 1
+    }
+    out.widen(good.length, light.length)
+    let end = std.f64.max(good.length, if good.times.is_empty() { 0.0 } else { good.times[good.times.len() - 1] })
+    let covered: f64 = 0.0
+    for s in out.spans { covered += s.to - s.from }
+    out.share = if end > 0.0 { std.f64.min(covered / end, 1.0) } else { 0.0 }
+    out
+}
+
+/// A film begins and ends quietly, and has long shots, so there is more to a span than what lies between its cuts. Two that follow each
+/// other at the same place are one: a scene that one release lacks would have moved the second. And where both releases begin at the same
+/// moment, or end at the same, so does the span. `good` and `light` are how long they are, or 0.
+fn Lay.widen(mut l: Lay, good: f64, light: f64) {
+    let all: Vec<Span> = []
+    for s in l.spans {
+        let n = all.len()
+        if n > 0 && (all[n - 1].later - s.later).abs() <= STEADY { all[n - 1].to = s.to } else { all.push(s) }
+    }
+    if all.len() > 0 {
+        if all[0].later.abs() <= SAME_START { all[0].from = 0.0 } else { all[0].from = std.f64.max(all[0].from - A_LITTLE, 0.0) }
+        let last = all[all.len() - 1]
+        let ends_alike = good > last.to && light > 0.0 && (good * last.speed + last.later - light).abs() <= SAME_END
+        all[all.len() - 1].to = if ends_alike { good } else { last.to + A_LITTLE }
+    }
+    l.spans = all
+}
+
+/// Two releases that begin no further apart than this begin with the same.
+priv const SAME_START: f64 = 0.5
+/// And the same for their ends. Files are less exact about those.
+priv const SAME_END: f64 = 1.5
+/// So long before the first cut and after the last nothing changes, whatever else is there.
+priv const A_LITTLE: f64 = 20.0
+
+/// The cuts from `first` on that lie at the same place as it does. A cut or two between them that fell on another by chance is left out.
+priv fn steady_run(pairs: [(f64, f64)], first: u64) -> Vec<u64> {
+    let out: Vec<u64> = [first]
+    let strays: u64 = 0
+    for k in first + 1..pairs.len() {
+        if pairs[k].0 - pairs[out[out.len() - 1]].0 > LONGEST_SHOT { break }
+        if (pairs[k].1 - pairs[first].1).abs() <= STEADY { out.push(k); strays = 0; continue }
+        strays += 1
+        if strays > 2 { break }
+    }
+    out
+}
+
+/// How the two lie beside each other when all that is known is how long they are, and that is the same, or the same at the speed that
+/// their pictures a second mean. It is a guess until somebody has listened to both.
+pub fn Lay.by_length(good: Cuts, light: Cuts) -> Option<Lay> {
+    if good.length <= 0.0 || light.length <= 0.0 { return .None }
+    for speed in told_speeds(good, light) {
+        if (light.length * speed - good.length).abs() <= SAME_END { return .Some(Lay { spans: [Span { from: 0.0, to: good.length, speed: 1.0 / speed }], share: 1.0 }) }
+    }
+    .None
+}
+
+/// At `at` seconds of the good release, the sound of the light one comes `later` seconds later than its index says, it runs `faster` times as
+/// fast, and is `louder` times as loud. So it is moved until the two sound the same at the same time: its picture is then off by as much,
+/// which nobody sees where the film cuts.
+pub fn Lay.adjust(mut l: Lay, at: f64, later: f64, faster: f64, louder: f64) {
+    for s in mut l.spans {
+        s.later += (later - at * (faster - 1.0)) * s.speed
+        s.speed *= faster
+    }
+    l.louder = louder
+    if !l.cuts.is_empty() { l.ahead += later }
+}
+
+/// Whether these are two releases of the same film.
+pub fn Lay.is_same_film(l: Lay) -> bool { l.share >= SAME_FILM }
+
+priv fn Lay.span_at(l: Lay, good: f64) -> Option<Span> {
+    for s in l.spans { if good >= s.from && good <= s.to { return .Some(s) } }
+    .None
+}
+
+/// Where the light release shows what the good one shows at `good` seconds, and how fast it has to run beside it. None where that is not
+/// known.
+pub fn Lay.light_at(l: Lay, good: f64) -> Option<(f64, f64)> { match l.span_at(good) { .Some(s) => .Some((good * s.speed + s.later, s.speed)), .None => .None } }
+
+/// About where the light release shows that, also where nothing is certain: by the nearest span. For somebody who jumps to a place that only
+/// one of the two may have. None when the two have nothing in common.
+pub fn Lay.light_near(l: Lay, good: f64) -> Option<(f64, f64)> {
+    if l.light_at(good) is .Some(p) { return .Some(p) }
+    let best: Option<(f64, Span)> = .None
+    for s in l.spans {
+        let far = if good < s.from { s.from - good } else { good - s.to }
+        if best is .None || (best is .Some(b) && far < b.0) { best = .Some((far, s)) }
+    }
+    match best { .Some(b) => .Some((std.f64.max(good * b.1.speed + b.1.later, 0.0), b.1.speed)), .None => .None }
+}
+
+/// The way back: where the good release is while the light one is at `light` seconds.
+pub fn Lay.good_at(l: Lay, light: f64) -> Option<f64> {
+    for s in l.spans {
+        let good = (light - s.later) / s.speed
+        if good >= s.from && good <= s.to { return .Some(good) }
+    }
+    .None
+}
+
+/// About where the good release is, also between the spans: for a clock that somebody reads.
+pub fn Lay.good_near(l: Lay, light: f64) -> f64 {
+    if l.good_at(light) is .Some(t) { return t }
+    let best: Option<(f64, f64)> = .None
+    for s in l.spans {
+        let good = (light - s.later) / s.speed
+        let far = if good < s.from { s.from - good } else { good - s.to }
+        if best is .None || (best is .Some(b) && far < b.0) { best = .Some((far, good)) }
+    }
+    match best { .Some(b) => std.f64.max(b.1, 0.0), .None => light }
+}
+
+/// The next cut that both have, from `after` on, as long as what lies between is all one span.
+pub fn Lay.next_cut(l: Lay, after: f64) -> Option<f64> {
+    let s = l.span_at(after)?
+    let k = first_from(l.cuts, after)
+    if k < l.cuts.len() && l.cuts[k] <= s.to { .Some(l.cuts[k]) } else { .None }
+}

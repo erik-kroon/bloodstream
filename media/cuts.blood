@@ -1,0 +1,252 @@
+/// Finds how one release of a film lies over another, from nothing but what their indexes say. Whoever made a release had the encoder
+/// begin a new picture where the film cuts, and the film cuts at the same moments in every release. So where many cuts of the one fall
+/// on cuts of the other, the two show the same.
+namespace bloodstream.media
+
+/// When the film cuts, in seconds, as far as the index of a release shows it, and what was left out.
+pub struct Cuts {
+    pub times: Vec<f64> = []
+    /// How many keyframes the file has, and how many of the cuts are no keyframe, but a frame that is much larger than its neighbors.
+    pub all: u64 = 0
+    pub large: u64 = 0
+    /// The distances that the encoder kept to by itself, whatever the film showed.
+    pub beats: Vec<f64> = []
+    /// How long the film is, or 0 when nobody knows.
+    pub length: f64 = 0.0
+    /// Its ups and downs, and how many pictures a second it has: see `flow.blood`.
+    pub flow: Vec<f32> = []
+    pub rate: f64 = 0.0
+}
+
+/// A stretch of the second release, and where it is in the first: at `from * speed + later`.
+@derive(Copy)
+pub struct Stretch {
+    pub from: f64
+    pub to: f64
+    pub later: f64 = 0.0
+    /// How many of its `cuts` fall on one of the first release, and how many do at the best of all places that are more than a second
+    /// away, which is what chance can do.
+    pub hits: u64 = 0
+    pub cuts: u64 = 0
+    pub elsewhere: u64 = 0
+    /// Half of the hits are no further off than this, in seconds.
+    pub off: f64 = 0.0
+}
+
+/// The second release beside the first, if its times are made `speed` times as long.
+pub struct Fit {
+    pub speed: f64
+    pub stretches: Vec<Stretch>
+}
+
+/// A film has 24 pictures a second, or a thousandth less; a television in Europe shows it with 25.
+pub const SPEEDS: [f64; 7] = [1.0, 1.001, 0.999000999, 1.041666667, 0.96, 1.042708333, 0.95904]
+
+/// So long is a stretch that is looked for by itself, since a release can lack a scene or have another beginning.
+priv const STRETCH: f64 = 300.0
+/// Two releases of a film are no further apart than this.
+priv const REACH: f64 = 600.0
+/// Keyframes this near to each other are of the same cut: a picture and a half.
+const SAME_CUT: f64 = 0.06
+/// Places are counted in steps of this many seconds.
+priv const PLACE_STEP: f64 = 0.02
+/// A distance that this share of all keyframes has is the encoder's own.
+priv const BEAT_SHARE: f64 = 0.05
+/// Fewer hits than this are chance, whatever they are compared with, and so are those that are not this many times those elsewhere.
+pub const FEWEST_CUTS: u64 = 8
+priv const TIMES_CHANCE: u64 = 2
+
+/// The keyframes at `times`, in seconds and in order, without those that only came because it was time for one again.
+pub fn Cuts.from(times: [f64]) -> Cuts {
+    let out = Cuts { all: times.len() }
+    if times.len() < 2 { return out }
+    let gaps: Vec<f64> = [times[i] - times[i - 1] for i in 1..times.len()]
+    let sorted = gaps.clone()
+    sorted.sort_by { a, b => by_time(a, b) }
+    let least = std.num.max((gaps.len().to_f64() * BEAT_SHARE).to_u64(), 4)
+    // Files write times in thousandths of a second, so the same distance comes a little different each time.
+    let i: u64 = 0
+    while i < sorted.len() {
+        let end = i
+        while end < sorted.len() && sorted[end] - sorted[i] <= 0.003 { end += 1 }
+        if end - i >= least { out.beats.push(sorted[(i + end) / 2]); i = end } else { i += 1 }
+    }
+    for k in 0..gaps.len() { if !out.beats.any({ b => std.num.max(b - gaps[k], gaps[k] - b) <= 0.004 }) { out.times.push(times[k + 1]) } }
+    out
+}
+
+/// A frame of the picture as the index of an MP4 lists it, in the order of the file.
+@derive(Copy)
+pub struct Listed { pub time: f64, pub size: u64, pub key: bool }
+
+/// So many frames on each side of one are its neighbors: half a second.
+priv const NEIGHBORS: u64 = 12
+/// Films cut about this often, in seconds.
+priv const EACH_CUT: f64 = 5.0
+
+/// Whether the keyframes show fewer cuts than any film has: one in twenty seconds.
+pub fn Cuts.is_silent(c: Cuts, length: f64) -> bool { c.times.len().to_f64() * 4.0 * EACH_CUT < length }
+
+/// Adds the cuts that show in the sizes of the frames of a film of `length` seconds. An encoder that has its keyframes at a fixed
+/// distance still has to draw all of a new picture where the film cuts, and that takes many times the bytes of a frame that only says
+/// what moved. It is a weaker sign than a keyframe, so it is only for a release whose keyframes are silent.
+pub fn Cuts.add_large(mut c: Cuts, frames: [Listed], length: f64) {
+    let small: Vec<Listed> = [f for f in frames if !f.key]
+    if small.len() <= 2 * NEIGHBORS { return }
+    // How many times as large as the middle one of its neighbors each frame is that none of them is larger than.
+    let tops: Vec<(f64, f64)> = []
+    for i in NEIGHBORS..small.len() - NEIGHBORS {
+        let near: Vec<u64> = [small[k].size for k in i - NEIGHBORS..i + NEIGHBORS + 1]
+        if near.any({ n => n > small[i].size }) { continue }
+        near.sort()
+        tops.push((small[i].size.to_f64() / std.num.max(near[NEIGHBORS], 1).to_f64(), small[i].time))
+    }
+    // How much larger they get differs from encoder to encoder, so the largest count, as many as a film has cuts.
+    tops.sort_by { x, y => by_time(y.0, x.0) }
+    tops.truncate((length / EACH_CUT).to_u64())
+    let more: Vec<f64> = [t.1 for t in tops]
+    more.retain({ t => distances(c.times, [t], 0.0).is_empty() })
+    c.large = more.len()
+    c.times.append_move(more)
+    c.times.sort_by { x, y => by_time(x, y) }
+}
+
+/// The best way to lay the release with the cuts `b` over the one with the cuts `a`.
+pub fn line_up(a: Cuts, b: Cuts) -> Fit {
+    let best = Fit { speed: SPEEDS[0], stretches: stretches_at(a.times, b.times, SPEEDS[0]) }
+    for i in 1..SPEEDS.len() {
+        let f = Fit { speed: SPEEDS[i], stretches: stretches_at(a.times, b.times, SPEEDS[i]) }
+        if f.hits() > best.hits() { best = f }
+    }
+    best
+}
+
+/// Whether so many hits are no chance.
+pub fn Stretch.is_sure(s: Stretch) -> bool { s.hits >= FEWEST_CUTS && s.hits >= s.elsewhere * TIMES_CHANCE }
+
+/// How many cuts fall on each other in the stretches that are sure.
+pub fn Fit.hits(f: Fit) -> u64 {
+    let n: u64 = 0
+    for s in f.stretches { if s.is_sure() { n += s.hits } }
+    n
+}
+
+/// How many of the stretches are sure, as a share.
+pub fn Fit.share(f: Fit) -> f64 {
+    if f.stretches.is_empty() { return 0.0 }
+    let n: u64 = 0
+    for s in f.stretches { if s.is_sure() { n += 1 } }
+    n.to_f64() / f.stretches.len().to_f64()
+}
+
+/// The stretches that are sure, those joined that follow each other and lie at the same place.
+pub fn Fit.joined(f: Fit) -> Vec<Stretch> {
+    let out: Vec<Stretch> = []
+    for s in f.stretches {
+        if !s.is_sure() { continue }
+        let n = out.len()
+        if n > 0 && out[n - 1].to == s.from && std.num.max(out[n - 1].later - s.later, s.later - out[n - 1].later) <= SAME_CUT {
+            out[n - 1] = Stretch { to: s.to, hits: out[n - 1].hits + s.hits, cuts: out[n - 1].cuts + s.cuts, off: std.num.max(out[n - 1].off, s.off), ..out[n - 1] }
+        } else { out.push(s) }
+    }
+    out
+}
+
+priv fn stretches_at(a: [f64], b: [f64], speed: f64) -> Vec<Stretch> {
+    let out: Vec<Stretch> = []
+    if a.is_empty() || b.is_empty() { return out }
+    // What is left at the end is too short to be looked for by itself, so it goes with the stretch before it.
+    let end = b[b.len() - 1]
+    let count = std.num.max((end / STRETCH + 0.5).to_u64(), 1)
+    let i: u64 = 0
+    for n in 0..count {
+        let from = n.to_f64() * STRETCH
+        let to = if n + 1 == count { end } else { from + STRETCH }
+        let mine: Vec<f64> = []
+        while i < b.len() && (b[i] < to || n + 1 == count) { mine.push(b[i] * speed); i += 1 }
+        out.push(find_stretch(a, mine, Stretch { from, to, cuts: mine.len() }))
+    }
+    out
+}
+
+/// Finds the place of the cuts `mine` among those of `a`: every distance between one of these and one of those is counted, and the
+/// one that comes most often is it.
+priv fn find_stretch(a: [f64], mine: [f64], s: Stretch) -> Stretch {
+    let counts = Vec.filled<u32>((2.0 * REACH / PLACE_STEP).to_u64() + 1, 0)
+    for t in mine {
+        for k in first_from(a, t - REACH)..a.len() {
+            let by = a[k] - t
+            if by >= REACH { break }
+            counts[((by + REACH) / PLACE_STEP).to_u64()] += 1
+        }
+    }
+    // What lies within a step or two of the same place counts together.
+    let near = Vec.filled<u64>(counts.len(), 0)
+    for i in 2..counts.len() - 2 { near[i] = (counts[i - 2] + counts[i - 1] + counts[i] + counts[i + 1] + counts[i + 2]).to_u64() }
+    let top: u64 = 0
+    for i in 0..near.len() { if near[i] > near[top] { top = i } }
+    let far = (1.0 / PLACE_STEP).to_u64()
+    let elsewhere: u64 = 0
+    for i in 0..near.len() { if i + far < top || i > top + far { elsewhere = std.num.max(elsewhere, near[i]) } }
+    let about = top.to_f64() * PLACE_STEP - REACH + PLACE_STEP / 2.0
+    let found = distances(a, mine, about)
+    if found.is_empty() { return Stretch { elsewhere, ..s } }
+    // The one in the middle is the place, since a few always lie wrong.
+    let later = found[found.len() / 2]
+    let these = distances(a, mine, later)
+    let off: Vec<f64> = [std.num.max(d - later, later - d) for d in these]
+    off.sort_by { x, y => by_time(x, y) }
+    Stretch { later, hits: these.len(), elsewhere, off: if off.is_empty() { 0.0 } else { off[off.len() / 2] }, ..s }
+}
+
+/// How far each of `mine` that has a cut of `a` near its place, `later` than itself, is from it. In order.
+fn distances(a: [f64], mine: [f64], later: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for t in mine {
+        let best: Option<f64> = .None
+        for k in first_from(a, t + later - SAME_CUT)..a.len() {
+            let by = a[k] - t
+            if by > later + SAME_CUT { break }
+            if best is .None || (best is .Some(x) && std.num.max(by - later, later - by) < std.num.max(x - later, later - x)) { best = .Some(by) }
+        }
+        if best is .Some(x) { out.push(x) }
+    }
+    out.sort_by { x, y => by_time(x, y) }
+    out
+}
+
+/// The first of `a` that is not before `t`.
+fn first_from(a: [f64], t: f64) -> u64 {
+    let (low, high): (u64, u64) = (0, a.len())
+    while low < high { let mid = (low + high) / 2; if a[mid] < t { low = mid + 1 } else { high = mid } }
+    low
+}
+
+fn by_time(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// The cuts of a film by its index: `frames` are those of its picture, which only the index of an MP4 lists.
+pub fn Header.cuts(h: Header, frames: [Listed]) -> Cuts {
+    let times: Vec<f64> = [c.time.to_f64() * h.tick_ns.to_f64() / 1e9 for c in h.cues]
+    let c = Cuts.from(times)
+    if times.is_empty() { return c }
+    let last = times[times.len() - 1]
+    if c.is_silent(last) { c.add_large(frames, last) }
+    c.length = h.seconds()
+    c.flow = h.flow(frames)
+    c.rate = h.frame_rate(frames)
+    c
+}
+
+/// The same, all of them `by` seconds sooner.
+pub fn Cuts.sooner(move c: Cuts, by: f64) -> Cuts {
+    if by <= 0.0 { return c }
+    let gone = std.num.min((by * 2.0 + 0.5).to_u64(), c.flow.len())
+    Cuts { times: [t - by for t in c.times], flow: c.flow.view_of()[gone..].to_vec(), ..c }
+}
+
+/// The frames of the picture, as the index of an MP4 lists them.
+pub fn Mp4.listed(m: Mp4) -> Vec<Listed> {
+    let .Some(v) = m.header.video() else { return [] }
+    let all = m.frames(Part { start: 0, length: 0, from: 1, to: .None }, .None, [m.header.tracks[v].number], .None)
+    [Listed { time: f.time.to_f64() * m.header.tick_ns.to_f64() / 1e9, size: f.to - f.from, key: f.key } for f in all]
+}

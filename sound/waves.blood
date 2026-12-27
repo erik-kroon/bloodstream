@@ -1,0 +1,74 @@
+/// How one sound goes with another at every place at once. To try each place by itself takes as many steps as both are long, times each
+/// other: for a moment of a film that is most of a billion. By way of the waves that a sound is made of (a fast Fourier transform) it is
+/// the same sums, to the last few digits, in a hundredth of the steps.
+namespace bloodstream.sound
+
+/// The turns that a sound of `size` numbers is taken apart with, which is a power of two.
+struct Waves { size: u64, priv across: Vec<f64>, priv up: Vec<f64> }
+
+/// For whoever does without.
+fn Waves.none() -> Waves { Waves { size: 0, across: [], up: [] } }
+
+/// For sounds of up to `least` numbers.
+fn Waves.of(least: u64) -> Waves {
+    let size: u64 = 1
+    while size < least { size *= 2 }
+    let step = -2.0 * std.f64.PI / size.to_f64()
+    Waves { size, across: [(step * i.to_f64()).cos() for i in 0..size / 2], up: [(step * i.to_f64()).sin() for i in 0..size / 2] }
+}
+
+/// For each place in `y` where all of `x` fits, from the first on, the sum of what the two have in common there. None when it fits nowhere,
+/// or when `y` is longer than these waves are for.
+fn Waves.together(w: Waves, x: [f32], y: [f32]) -> Vec<f64> {
+    if x.is_empty() || x.len() > y.len() || y.len() > w.size { return [] }
+    // Both go at once, one as the real part and one as the other, and are told apart afterwards.
+    let re: Vec<f64> = [if i < x.len() { x[i].to_f64() } else { 0.0 } for i in 0..w.size]
+    let im: Vec<f64> = [if i < y.len() { y[i].to_f64() } else { 0.0 } for i in 0..w.size]
+    w.take_apart(mut re, mut im)
+    let (both_re, both_im): (Vec<f64>, Vec<f64>) = (Vec.with_capacity(w.size), Vec.with_capacity(w.size))
+    for i in 0..w.size {
+        let k = (w.size - i) % w.size
+        let (x_re, x_im) = ((re[i] + re[k]) / 2.0, (im[i] - im[k]) / 2.0)
+        let (y_re, y_im) = ((im[i] + im[k]) / 2.0, (re[k] - re[i]) / 2.0)
+        // The first one backwards, times the second. And that backwards again, so that taking it apart once more puts it together.
+        both_re.push(x_re * y_re + x_im * y_im)
+        both_im.push(x_im * y_re - x_re * y_im)
+    }
+    w.take_apart(mut both_re, mut both_im)
+    [both_re[i] / w.size.to_f64() for i in 0..y.len() - x.len() + 1]
+}
+
+/// Turns numbers over time into the waves they are made of, in place.
+priv fn Waves.take_apart(w: Waves, mut re: Vec<f64>, mut im: Vec<f64>) {
+    let to: u64 = 0
+    for i in 1..w.size {
+        let bit = w.size / 2
+        while to & bit != 0 { to = to ^ bit; bit /= 2 }
+        to = to | bit
+        if i < to {
+            let (a, b) = (re[i], im[i])
+            re[i] = re[to]
+            im[i] = im[to]
+            re[to] = a
+            im[to] = b
+        }
+    }
+    let half: u64 = 1
+    while half < w.size {
+        let step = w.size / 2 / half
+        let from: u64 = 0
+        while from < w.size {
+            for k in 0..half {
+                let (c, s) = (w.across[k * step], w.up[k * step])
+                let (i, j) = (from + k, from + k + half)
+                let (a, b) = (re[j] * c - im[j] * s, re[j] * s + im[j] * c)
+                re[j] = re[i] - a
+                im[j] = im[i] - b
+                re[i] += a
+                im[i] += b
+            }
+            from += half * 2
+        }
+        half *= 2
+    }
+}

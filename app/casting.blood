@@ -33,7 +33,7 @@ pub const NOT_FROM_THE_WEB: str = "A film from a web address cannot be sent to a
 /// The film as it plays here, for the television `d`.
 pub fn App.away(a: App, d: bloodstream.engine.Device) -> Away {
     let w = a.watch[0]
-    Away { hash: match w.source { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, to: d.clone(), title: w.title.name.clone(), start: w.time, language: a.settings.speech.clone(), sound: a.sound_there(), caption: a.words_there(), stereo: a.is_plain(d) }
+    Away { hash: match a.seen_source() { .Some(s) => s.hash.clone(), .None => "" }, file: w.file, to: d.clone(), title: w.title.name.clone(), start: w.time, language: a.settings.speech.clone(), sound: a.sound_there(), caption: a.words_there(), stereo: a.is_plain(d) }
 }
 
 /// Asks something of the television that has the film.
@@ -104,21 +104,22 @@ pub fn App.loudness(a: App) -> (f64, bool) {
 }
 
 /// Turns the television up or down. Not before it has said how loud it is: until then nobody knows what a little less is, and a guess could
-/// be very loud. Shown at once, and said there when `now`.
-pub fn App.turn_television(mut a: App, level: f64, muted: bool, now: bool) {
+/// be very loud. `to` is how loud, and whether mute, as `loudness` says it. Shown at once, and said there when `now`.
+pub fn App.turn_television(mut a: App, to: (f64, bool), now: bool) {
+    let (level, muted) = to
     if !a.is_casting() || !(a.watch[0].casting is .Some(c) && c.active && c.state != "LOADING") { return }
     let was = a.loudness().1
-    let to = std.f64.clamp(level, 0.0, 1.0)
+    let loud = std.f64.clamp(level, 0.0, 1.0)
     let next = a.watch[0].casting.clone() ?? return
-    next.volume = to
+    next.volume = loud
     next.muted = muted
     a.watch[0].casting = .Some(next)
     a.watch[0].louder_at = a.now
     if !now { return }
     // Both at once there.
-    if a.is_on_airplay() { a.cast_order("volume", to); return }
+    if a.is_on_airplay() { a.cast_order("volume", loud); return }
     if was != muted { a.cast_order("mute", if muted { 1.0 } else { 0.0 }) }
-    if !muted { a.cast_order("volume", to) }
+    if !muted { a.cast_order("volume", loud) }
 }
 
 /// So long what somebody chose counts, and not what the television said before it heard of it.

@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, OnTop, Look, Density, Room, News }
+pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, Faster, OnTop, Look, Density, Room, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -197,8 +197,8 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .SkipPart => if a.skippable() is .Some(p) { a.seek(p.to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
-        .Volume(v) => if a.is_casting() { a.turn_television(v.to_f64(), false, true) } else { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume) }
-        .VolumeHeld(v) => a.turn_television(v.to_f64(), false, false)
+        .Volume(v) => if a.is_casting() { a.turn_television((v.to_f64(), false), true) } else { a.volume = std.num.clamp(v.to_f64(), 0.0, 1.0); a.muted = false; a.orders.push(.Volume) }
+        .VolumeHeld(v) => a.turn_television((v.to_f64(), false), false)
         // In whole tenths, so that many small steps do not go astray.
         .Louder(by) => {
             // A step on a television is half as large: it is a large thing, and mostly not turned up far.
@@ -206,7 +206,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
             let (level, _) = a.loudness()
             a.hear(.Volume(((level * steps + (if by > 0.0 { 1.0 } else { -1.0 })).round() / steps).to_f32()))
         }
-        .Mute => if a.is_casting() { let (level, quiet) = a.loudness(); a.turn_television(level, !quiet, true) } else { a.muted = !a.muted; a.orders.push(.Volume) }
+        .Mute => if a.is_casting() { let (level, quiet) = a.loudness(); a.turn_television((level, !quiet), true) } else { a.muted = !a.muted; a.orders.push(.Volume) }
         // From the small window it is the way back, and to all of the screen at once.
         .Full => if a.floats() { a.take_float(false); a.fill_screen(true) } else { a.fill_screen(!a.full) }
         .OpenMenu(m) => a.open_menu(m)
@@ -425,19 +425,6 @@ priv fn App.list_sources(mut a: App, video: str) {
     a.desk[0].listing = true
 }
 
-/// Somebody picked a source, in the middle of the film, or in the list on the page of a title. That page can be of another one than floats.
-priv fn App.play_source(mut a: App, s: bloodstream.core.Source, listed: bool) {
-    if !a.is_watching() || listed && a.desk.any({ d => d.video != a.watch[0].video }) {
-        if a.desk.is_empty() { return }
-        let (title, video) = (a.desk[0].title.clone(), a.desk[0].video.clone())
-        a.watch_video(title, video)
-    }
-    if !a.desk.is_empty() { a.desk[0].listing = false }
-    a.watch[0].failed = []
-    a.keep_pick(s)
-    a.open_source(s)
-}
-
 // ---- the film
 
 priv fn App.play_pause(mut a: App) {
@@ -512,6 +499,7 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
         .Speech => a.settings.speech = word.clone()
         .Screen => a.settings.screen = match word { "IINA" => .Iina, "VLC" => .Vlc, "mpv" => .Mpv, _ => .Here }
         .Next => a.settings.goes_on = word != "When I say so"
+        .Faster => a.settings.faster = word == "On"
         .Skips => { a.settings.skips = match word { "By itself" => .ByItself, "Never" => .Never, _ => .Ask } }
         .OnTop => a.choose_on_top(word)
         .Look => a.settings.look = if word == "Light" { .Light } else { .Dark }
@@ -565,6 +553,8 @@ pub fn App.land(mut a: App, done: Done) {
         .CaptionFile { url, try_number, lines } => a.take_lines(url, try_number, lines)
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
+        .Light { try_number, file, film } => a.take_light(try_number, file, film)
+        .Compared { try_number, lay } => a.take_lay(try_number, lay)
         .Status { try_number, torrent } => a.take_status(try_number, torrent)
         .TogetherOpen { hash, at } => a.take_together_open(hash, at)
         .Together { hash, heard } => a.take_together(hash, heard)

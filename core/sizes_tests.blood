@@ -7,46 +7,46 @@ priv fn of_size(name: str, megabytes: u64, people: u32) -> Source { Source { nam
 priv fn first_of(all: [Source], w: Wants) -> str { let sorted = all.to_vec(); w.rank(mut sorted); sorted[0].name.clone() }
 
 /// Two hours on a fast line, and an episode of 45 minutes.
-priv fn two_hours() -> Wants { Wants { seconds: 7200.0, speed: 20e6 } }
+priv fn on_a_fast_line() -> Wants { Wants { seconds: 7200.0, speed: 20e6 } }
 priv fn three_quarters() -> Wants { Wants { seconds: 2700.0, speed: 20e6 } }
 
 test "a film of a sensible size that many have goes before a huge one and a tiny one" {
     let all: Vec<Source> = [of_size("Film 1080p x264 huge", 14_000, 900), of_size("Film 1080p x264 good", 4200, 350), of_size("Film 1080p x264 other", 3500, 60), of_size("Film 1080p x264 tiny", 800, 2500)]
-    assert first_of(all, two_hours()) == "Film 1080p x264 good"
+    assert first_of(all, on_a_fast_line()) == "Film 1080p x264 good"
     // Whoever wants the best picture gets it, and whoever wants a small file does not get the smallest there is.
-    assert first_of(all, Wants { size: .Best, ..two_hours() }) == "Film 1080p x264 huge"
+    assert first_of(all, Wants { size: .Best, ..on_a_fast_line() }) == "Film 1080p x264 huge"
     all.push(of_size("Film 1080p x264 small", 1900, 300))
-    assert first_of(all, Wants { size: .Small, ..two_hours() }) == "Film 1080p x264 small"
+    assert first_of(all, Wants { size: .Small, ..on_a_fast_line() }) == "Film 1080p x264 small"
 }
 
 test "the same rule fits an episode, by how long it is" {
     let all: Vec<Source> = [of_size("Show S01E01 1080p x264 large", 4200, 800), of_size("Show S01E01 1080p x264 good", 1400, 120), of_size("Show S01E01 1080p x264 tiny", 250, 900)]
     assert first_of(all, three_quarters()) == "Show S01E01 1080p x264 good"
     // What is good for a short one is little for a long film.
-    assert first_of(all, two_hours()) == "Show S01E01 1080p x264 large"
+    assert first_of(all, on_a_fast_line()) == "Show S01E01 1080p x264 large"
 }
 
 test "of those that fit the one that more people have is taken, and between nearly as many the better picture" {
-    assert first_of([of_size("Film 1080p x264 a", 5000, 45), of_size("Film 1080p x264 b", 3000, 400)], two_hours()) == "Film 1080p x264 b"
-    assert first_of([of_size("Film 1080p x264 a", 3000, 900), of_size("Film 1080p x264 b", 5000, 850)], two_hours()) == "Film 1080p x264 b"
+    assert first_of([of_size("Film 1080p x264 a", 5000, 45), of_size("Film 1080p x264 b", 3000, 400)], on_a_fast_line()) == "Film 1080p x264 b"
+    assert first_of([of_size("Film 1080p x264 a", 3000, 900), of_size("Film 1080p x264 b", 5000, 850)], on_a_fast_line()) == "Film 1080p x264 b"
     // One that ten people have is a risk, however well it fits.
-    assert first_of([of_size("Film 1080p x264 a", 4000, 11), of_size("Film 1080p x264 b", 2200, 1500)], two_hours()) == "Film 1080p x264 b"
+    assert first_of([of_size("Film 1080p x264 a", 4000, 11), of_size("Film 1080p x264 b", 2200, 1500)], on_a_fast_line()) == "Film 1080p x264 b"
 }
 
 test "a newer format is as good with fewer bytes" {
     let all: Vec<Source> = [of_size("Film 1080p x264", 2000, 200), of_size("Film 1080p x265", 2000, 200)]
-    assert first_of(all, two_hours()) == "Film 1080p x265"
+    assert first_of(all, on_a_fast_line()) == "Film 1080p x265"
 }
 
 test "a slow line still gets one that plays without a stop, and a size that nobody says is no reason to stop" {
     let all: Vec<Source> = [of_size("Film 1080p x264 good", 4200, 350), of_size("Film 1080p x264 small", 1500, 90)]
-    assert first_of(all, Wants { speed: 0.8e6, ..two_hours() }) == "Film 1080p x264 small"
+    assert first_of(all, Wants { speed: 0.8e6, ..on_a_fast_line() }) == "Film 1080p x264 small"
     let unsaid: Vec<Source> = [of_size("Film 1080p x264 huge", 60_000, 200), of_size("Film 1080p x264 unsaid", 0, 200)]
-    assert first_of(unsaid, two_hours()) == "Film 1080p x264 unsaid"
+    assert first_of(unsaid, on_a_fast_line()) == "Film 1080p x264 unsaid"
     for bytes in [1u64, std.u64.MAX] {
         let odd = of_size("Film 1080p", 1, 0)
         odd.bytes = bytes
-        assert first_of([odd, of_size("Film 1080p b", 4000, 300)], two_hours()) == "Film 1080p b"
+        assert first_of([odd, of_size("Film 1080p b", 4000, 300)], on_a_fast_line()) == "Film 1080p b"
     }
 }
 

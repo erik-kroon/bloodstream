@@ -1,0 +1,158 @@
+/// How many bytes a film takes from one moment to the next, which its index tells. A busy scene takes many and a calm one few, in every
+/// release, so two of them go up and down together. That finds a release whose keyframes say nothing, as those from the web have one every
+/// two seconds, whatever the film shows. It is only right to a second or so: somebody has to listen to both to know it exactly.
+namespace bloodstream.media
+
+/// So many places a second.
+priv const EACH_SECOND: u64 = 2
+/// What an encoder does within so many places is its own way of putting pictures together, and no matter of the film.
+priv const SMOOTH: u64 = 8
+/// And what changes over this many is how much the whole film may take.
+priv const SLOW: u64 = 120
+/// So long is a stretch that is looked for by itself, how far away it may lie, and how much of its size has to be there, in places.
+priv const FLOW_STRETCH: u64 = 480
+priv const FLOW_REACH: u64 = 1200
+/// Two stretches go up and down together when they are this much alike, from -1 to 1, and this much more than anywhere else.
+priv const TOGETHER: f64 = 0.5
+priv const BY_FAR: f64 = 0.15
+/// Two stretches lie at the same place when they are no further apart than this, in seconds.
+priv const SAME_PLACE: f64 = 1.5
+
+/// The ups and downs of a film, one number for each half of a second, 0 where it takes as much as around it.
+pub fn Header.flow(h: Header, frames: [Listed]) -> Vec<f32> {
+    let bytes: Vec<f64> = []
+    let add = 1.0 / EACH_SECOND.to_f64()
+    if !frames.is_empty() {
+        let many: u64 = 0
+        for f in frames { if f.time >= 0.0 && f.time <= 400_000.0 { many = std.num.max(many, (f.time / add).to_u64() + 1) } }
+        bytes = Vec.filled(many, 0.0)
+        for f in frames { if f.time >= 0.0 && f.time <= 400_000.0 { bytes[(f.time / add).to_u64()] += f.size.to_f64() } }
+    } else {
+        let tick = h.tick_ns.to_f64() / 1e9
+        for i in 1..h.cues.len() {
+            let (from, to) = (h.cues[i - 1].time.to_f64() * tick, h.cues[i].time.to_f64() * tick)
+            if to <= from || to > 400_000.0 || h.cues[i].cluster < h.cues[i - 1].cluster { continue }
+            let rate = (h.cues[i].cluster - h.cues[i - 1].cluster).to_f64() / (to - from)
+            while (bytes.len().to_f64() + 0.5) * add < to { bytes.push(rate * add) }
+        }
+    }
+    let near = averaged(bytes, SMOOTH)
+    let far = averaged(bytes, SLOW)
+    [if far[i] > 0.0 && near[i] > 0.0 { std.f64.clamp((near[i] / far[i]).ln(), -2.0, 2.0).to_f32() } else { 0.0f32 } for i in 0..bytes.len()]
+}
+
+/// Each number as the average of those around it, `wide` of them.
+priv fn averaged(x: [f64], wide: u64) -> Vec<f64> {
+    let sums: Vec<f64> = [0.0]
+    for v in x { sums.push(sums[sums.len() - 1] + v) }
+    [(sums[std.num.min(i + wide / 2 + 1, x.len())] - sums[i.saturating_sub(wide / 2)]) / (std.num.min(i + wide / 2 + 1, x.len()) - i.saturating_sub(wide / 2)).to_f64() for i in 0..x.len()]
+}
+
+/// How many pictures a second a film has, or 0 when nobody knows.
+pub fn Header.frame_rate(h: Header, frames: [Listed]) -> f64 {
+    if h.video() is .Some(v) && h.tracks[v].frame_ns > 0 { return 1e9 / h.tracks[v].frame_ns.to_f64() }
+    if frames.len() < 100 { return 0.0 }
+    let (first, last): (f64, f64) = (frames[0].time, frames[0].time)
+    for f in frames { first = std.f64.min(first, f.time); last = std.f64.max(last, f.time) }
+    if last > first { (frames.len() - 1).to_f64() / (last - first) } else { 0.0 }
+}
+
+/// A guess at how the light release lies beside the good one, by their ups and downs. None when no guess is good enough. The spans that lie
+/// elsewhere than most of the film are left out, since nobody listens to each of them.
+pub fn Lay.by_flow(good: Cuts, light: Cuts) -> Option<Lay> {
+    // At the right speed the stretches that are found lie at the same place. Two speeds can be so near to each other that they do at both.
+    // Then the one is likelier that makes the two equally long.
+    let (speed, mine, spread, uneven): (f64, Vec<(f64, f64, f64)>, f64, f64) = (1.0, [], 0.0, 0.0)
+    for one in likely_speeds(good, light) {
+        let (these, wide) = steady(flow_at(good.flow, light.flow, one))
+        let odd = (light.length * one - good.length).abs()
+        if these.len() > mine.len() || these.len() == mine.len() && (wide < spread - 0.05 || wide < spread + 0.05 && odd < uneven) { speed = one; mine = these; spread = wide; uneven = odd }
+    }
+    let whole = light.flow.len() / FLOW_STRETCH
+    if mine.is_empty() || mine.len() * 3 < std.num.max(whole, 1) { return .None }
+    let sum: f64 = 0.0
+    for f in mine { sum += f.2 }
+    let later = sum / mine.len().to_f64()
+    let out = Lay {}
+    for f in mine {
+        let (from, to) = (f.0 * speed + later, f.1 * speed + later)
+        let n = out.spans.len()
+        if n > 0 && from - out.spans[n - 1].to < 1.0 { out.spans[n - 1].to = to } else { out.spans.push(Span { from: std.f64.max(from, 0.0), to, speed: 1.0 / speed, later: -later / speed }) }
+    }
+    out.widen(good.length, light.length)
+    let covered: f64 = 0.0
+    for s in out.spans { covered += s.to - s.from }
+    let end = std.f64.max(good.length, good.flow.len().to_f64() / EACH_SECOND.to_f64())
+    out.share = if end > 0.0 { std.f64.min(covered / end, 1.0) } else { 0.0 }
+    .Some(out)
+}
+
+/// The speeds at which the light release can be the same film: the one that both have by their pictures a second, or, when one does not say,
+/// all there are.
+fn told_speeds(good: Cuts, light: Cuts) -> Vec<f64> {
+    if good.rate <= 0.0 || light.rate <= 0.0 { return SPEEDS.to_vec() }
+    let ratio = light.rate / good.rate
+    for s in SPEEDS { if (s - ratio).abs() < 0.0004 { return [s] } }
+    // Such as 30 for 24, where some pictures are shown twice: the film runs as fast in both.
+    [1.0]
+}
+
+/// Those of the stretches that lie where most of them do, and how far from there they are on average, in seconds.
+priv fn steady(found: Vec<(f64, f64, f64)>) -> (Vec<(f64, f64, f64)>, f64) {
+    if found.is_empty() { return ([], 0.0) }
+    let offs: Vec<f64> = [f.2 for f in found]
+    offs.sort_by { a, b => by_time(a, b) }
+    let usual = offs[offs.len() / 2]
+    let mine = [f for f in found if (f.2 - usual).abs() <= SAME_PLACE]
+    let sum: f64 = 0.0
+    for f in mine { sum += (f.2 - usual).abs() }
+    let n = mine.len().to_f64()
+    (mine, sum / n)
+}
+
+/// Those, and what is a thousandth beside them: many files say 24 pictures a second and have a little less, or the other way round.
+priv fn likely_speeds(good: Cuts, light: Cuts) -> Vec<f64> {
+    let told = told_speeds(good, light)
+    [s for s in SPEEDS if told.any({ t => (t - s).abs() < 0.0015 })]
+}
+
+/// Where each stretch of the light release goes up and down as the good one does: from when to when it is, in its own seconds, and how
+/// much later that is in the good one.
+priv fn flow_at(good: [f32], light: [f32], speed: f64) -> Vec<(f64, f64, f64)> {
+    // On the clock of the good one.
+    let same: Vec<f32> = [light[std.num.min((i.to_f64() / speed + 0.5).to_u64(), light.len() - 1)] for i in 0..(light.len().to_f64() * speed).to_u64()]
+    let out: Vec<(f64, f64, f64)> = []
+    let count = std.num.max(same.len() / FLOW_STRETCH, 1)
+    for n in 0..count {
+        let from = n * FLOW_STRETCH
+        let to = if n + 1 == count { same.len() } else { from + FLOW_STRETCH }
+        if to - from < FLOW_STRETCH / 4 { continue }
+        let (best, second, place): (f64, f64, i64) = (-1.0, -1.0, 0)
+        let all: Vec<(i64, f64)> = []
+        for by in -(FLOW_REACH.to_i64())..FLOW_REACH.to_i64() + 1 {
+            if likeness(good, same[from..to], from.to_i64() + by) is .Some(x) { all.push((by, x)); if x > best { best = x; place = by } }
+        }
+        // The next best place is one that is not the slope of the same hill.
+        for (by, x) in all { if (by - place).abs() > SMOOTH.to_i64() * 2 { second = std.f64.max(second, x) } }
+        if best >= TOGETHER && best - second >= BY_FAR { out.push((from.to_f64() / EACH_SECOND.to_f64() / speed, to.to_f64() / EACH_SECOND.to_f64() / speed, place.to_f64() / EACH_SECOND.to_f64())) }
+    }
+    out
+}
+
+/// How much `part` goes up and down like `whole` does from the place `at` on. None when less than most of it lies within.
+priv fn likeness(whole: [f32], part: [f32], at: i64) -> Option<f64> {
+    let (from, to) = (std.num.max(-at, 0).to_u64(), std.num.min(part.len().to_i64(), whole.len().to_i64() - at))
+    if to <= 0 || to.to_u64() <= from || (to.to_u64() - from) * 10 < part.len() * 8 { return .None }
+    let (a, b, ab, aa, bb): (f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0)
+    for i in from..to.to_u64() {
+        let (x, y) = (whole[(i.to_i64() + at).to_u64()].to_f64(), part[i].to_f64())
+        a += x
+        b += y
+        ab += x * y
+        aa += x * x
+        bb += y * y
+    }
+    let n = (to.to_u64() - from).to_f64()
+    let scale = ((aa - a * a / n) * (bb - b * b / n)).sqrt()
+    if scale > 0.000001 { .Some((ab - a * b / n) / scale) } else { .None }
+}

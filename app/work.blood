@@ -40,6 +40,8 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
                         Option<Done>.None
                     }
                     .Open { source, language, sound, try_number } => Option<Done>.Some(open_job(tools, r, mine, source, (language.clone(), sound), try_number))
+                    .OpenLight { source, language, try_number } => Option<Done>.Some(light_job(tools, r, mine, source, language, try_number))
+                    .Compare { pair, try_number } => Option<Done>.Some(compare_job(tools, r, mine, pair, try_number))
                     .Ahead { .. } => { ahead_job(tools, r, mine, job); Option<Done>.None }
                     .Keep(o) => Option<Done>.Some(.Kept { number: o.number, news: keep_job(tools, r, mine, o) })
                     .Cast(away) => Option<Done>.Some(.Casting { begins: away.begins, now: cast_job(tools, r, mine, away) })
@@ -86,6 +88,9 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .Stock { url } => { let _here = stored_picture(shelf, url); .None }
         // Only the engine's lane has the relay, and it opens films itself.
         .Open { try_number, .. } => .Some(.Opened { try_number, file: 0, film: .Err(.Away) })
+        .OpenLight { try_number, .. } => .Some(.Light { try_number, file: 0, film: .Err(.Away) })
+        .Compare { try_number, .. } => .Some(.Compared { try_number, lay: .None })
+        .First { good, light, first } => { first_job(tools, good, light, first); .None }
         .Status { hash, try_number } => match (try e.torrent(hash)) { .Ok(t) => .Some(.Status { try_number, torrent: t }), .Err(_) => .None }
         // Only the engine's lane has the relay, and it fetches the next episode itself.
         .Ahead { .. } => .None
@@ -118,11 +123,12 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
             let open = (try e.together(hash, on)) is .Ok(now) && now
             if !on { return .None }
             if !open { return .Some(.TogetherOpen { hash: hash.clone(), at: .None }) }
-            let _ = try e.meet(hash, meet)
+            // Without them, friends still find each other as others do who share the film.
+            let _met = (try e.meet(hash, meet)).is_ok()
             let port: Option<u64> = try e.port()
             .Some(.TogetherOpen { hash: hash.clone(), at: .Some(match (address_here(), port) { (.Some(me), .Some(p)) => if p > 0 { ["$me:$p"] } else { [] }, _ => [] }) })
         }
-        .TogetherSay { hash, says } => { let _ = try e.say(hash, says); .None }
+        .TogetherSay { hash, says } => { let _said = (try e.say(hash, says)).is_ok(); .None }
         .TogetherHear { hash } => .Some(.Together { hash: hash.clone(), heard: try e.heard(hash) })
     }
 }
@@ -215,6 +221,17 @@ priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, sou
     match (try opening_job(tools, relay, hands, source, voice, try_number)) {
         .Ok((file, p)) => .Opened { try_number, file, film: .Ok(p) }
         .Err(why) => .Opened { try_number, file: 0, film: .Err(why) }
+    }
+}
+
+/// The same with a light release, which goes before everything else that is fetched: see `light.blood`.
+priv fn light_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, language: str, try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
+    hands.know(source)
+    let first = (try begin_source(tools, source, 0)).is_ok() && (try tools.engine.lead(source.hash, .Only)).is_ok()
+    if !first { return .Light { try_number, file: 0, film: .Err(.Away) } }
+    match (try opening_job(tools, relay, hands, source, (language.clone(), .None), try_number)) {
+        .Ok((file, p)) => .Light { try_number, file, film: .Ok(p) }
+        .Err(why) => .Light { try_number, file: 0, film: .Err(why) }
     }
 }
 

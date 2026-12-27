@@ -2,7 +2,8 @@
 Package {
     name: "bloodstream.player"
     caps: []
-    deps: [Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }]
+    // Where two releases of a film show the same.
+    deps: [Dep { name: "bloodstream.media" }, Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }]
     // Apple's list opens over a window of the ui. Who has none never asks for it, and need not bring the ui along.
     test_deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
     ffi: Ffi {
@@ -20,6 +21,8 @@ Package {
             "layoutSubtreeIfNeeded", "mediaSelectionGroupForMediaCharacteristic:", "options", "performClick:", "playerLayerWithPlayer:", "removeFromSuperview", "removeObserver:forKeyPath:"
             "reasonForWaitingToPlay", "selectMediaOption:inMediaSelectionGroup:", "setAllowsExternalPlayback:", "setDelegate:", "setFrame:", "setPlayer:", "setPreventsDisplaySleepDuringVideoPlayback:", "setRoutePickerButtonBordered:", "setRoutePickerButtonColor:forState:"
             "subviews"
+            "CMClockGetHostTimeClock", "CMClockGetTime", "CMSyncConvertTime", "prerollAtRate:completionHandler:", "setAudioTimePitchAlgorithm:", "setAutomaticallyWaitsToMinimizeStalling:"
+            "setDefaultRate:", "setRate:time:atHostTime:", "timebase"
         ]
         linux: Link { libs: ["mpv"] }
         macos: Link { frameworks: ["AppKit", "AVFoundation", "AVKit", "CoreMedia", "CoreVideo", "Foundation"] }

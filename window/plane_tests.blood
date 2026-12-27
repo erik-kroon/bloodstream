@@ -1,0 +1,75 @@
+/// The layers of a film among the views of a window, with macOS's own views. No window is opened: what is in one is enough.
+namespace bloodstream.window
+
+@target(os: "macos")
+priv extern service Look {
+    @objc("zPosition") fn depth(layer: mackit.base.Ref) -> f64
+    @objc_class("AVPlayer") fn c_player() -> mackit.base.Ref
+}
+
+priv fn plain_view(class: mackit.base.Ref) -> mackit.base.Ref needs { mackit.base.Cf, Layers } {
+    let v = Layers.framed(mackit.base.Cf.alloc(class), Rect { x: 0.0, y: 0.0, w: 64.0, h: 36.0 })
+    Layers.layered(v, 1)
+    v
+}
+
+priv fn views_of(v: mackit.base.Ref) -> Vec<u64> needs { mackit.base.Cf, Layers } { let all = Layers.views(v); [all.at(i).address() for i in 0..all.count()] }
+
+/// How deep a view lies among those beside it.
+priv fn depth_of(v: mackit.base.Ref) -> f64 needs { Layers, Look } { match Layers.layer(v) { .Some(l) => Look.depth(l), .None => 0.0 } }
+
+/// Whether a window has these views and no others, one over the other, and none of them lies deeper than its place says.
+priv fn lies_between(root: mackit.base.Ref, all: [mackit.base.Ref; 3]) -> bool needs { mackit.base.Cf, Layers, Look } { views_of(root) == [v.address() for v in all] && all.all({ v => depth_of(v) == 0.0 }) }
+
+test "two films lie between the ground of the window and what the ui draws, whichever of them is seen" {
+    provide { mackit.base.Native, AppKit, Layers, Look } {
+        let pool = mackit.base.Cf.push()
+        let .Some(drawing) = mackit.base.Runtime.find_class(c"UiMetalView") else { fail NotFound {} }
+        // As the ui makes a window: its ground, which nothing shines through, and over it what it draws.
+        let (root, ground, drawn) = (plain_view(Layers.c_view()), plain_view(Layers.c_view()), plain_view(drawing))
+        Layers.add(root, ground, BELOW, .None)
+        Layers.add(root, drawn, 1, .None)
+        let (one, two) = (mackit.base.Cf.new(Look.c_player()), mackit.base.Cf.new(Look.c_player()))
+        let .Some(light) = film_in(root, 7, one) else { fail NotFound {} }
+        let good = light.beneath(two)
+        // The new one comes in under the one that is seen.
+        assert lies_between(root, [ground, light.room, drawn]) && views_of(light.room) == [good.view.address(), light.view.address()] && Look.depth(light.film) == Look.depth(good.film)
+        good.cover(light)
+        assert lies_between(root, [ground, light.room, drawn]) && Look.depth(good.film) > Look.depth(light.film)
+        light.cover(good)
+        assert lies_between(root, [ground, light.room, drawn]) && Look.depth(light.film) > Look.depth(good.film)
+        // When the last one goes, nothing of them is left in the window.
+        light.close()
+        assert views_of(root).len() == 3
+        good.close()
+        assert views_of(root) == [ground.address(), drawn.address()]
+        for r in [one, two, root, ground, drawn] { mackit.base.Cf.release(r) }
+        mackit.base.Cf.pop(pool)
+    }
+}
+
+test "whichever film is seen lies over the other, in the window that it is seen in, and leaves nothing behind" {
+    provide { mackit.base.Native, AppKit, Layers, Look } {
+        let pool = mackit.base.Cf.push()
+        let .Some(drawing) = mackit.base.Runtime.find_class(c"UiMetalView") else { fail NotFound {} }
+        let (root, drawn) = (plain_view(Layers.c_view()), plain_view(drawing))
+        Layers.add(root, drawn, 1, .None)
+        let (one, two) = (mackit.base.Cf.new(Look.c_player()), mackit.base.Cf.new(Look.c_player()))
+        let place = Place { host: 7, root }
+        let f = Films.none()
+        f.tend(.Some(place), .Some(one), .None)
+        assert views_of(root).len() == 2 && f.under is .None
+        // The second release came, and then takes over, and gives it back.
+        for (now, other) in [(one, two), (two, one), (one, two)] {
+            f.tend(.Some(place), .Some(now), .Some(other))
+            let (.Some(seen), .Some(under)) = (f.seen, f.under) else { fail NotFound {} }
+            assert seen.shows == now.address() && under.shows == other.address() && views_of(root).len() == 2
+            assert Look.depth(seen.film) >= Look.depth(under.film) && views_of(seen.room).len() == 2
+        }
+        // The film is seen nowhere now.
+        f.tend(.None, .Some(one), .Some(two))
+        assert f.seen is .None && f.under is .None && views_of(root) == [drawn.address()]
+        for r in [one, two, root, drawn] { mackit.base.Cf.release(r) }
+        mackit.base.Cf.pop(pool)
+    }
+}

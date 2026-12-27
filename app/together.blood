@@ -29,13 +29,17 @@ priv const ASK_NS: u64 = 500_000_000
 /// A source that nobody else shares, or that those who do keep among themselves.
 priv const CANNOT: str = "This source can’t be watched together. Pick another one with S."
 
+/// Whether the film is here as the others have it. While only a small copy of it is seen, its times are not theirs: see `light.blood`.
+priv fn App.is_in_step(a: App) -> bool { a.is_watching() && a.watch[0].stage is .Playing && !a.sees_only_light() }
+
 /// Whether the film that plays can be watched together: one from a torrent, which is not live.
 pub fn App.can_gather(a: App) -> bool {
-    a.is_watching() && !a.watch[0].is_live() && a.watch[0].stage is .Playing && (match a.watch[0].source { .Some(s) => !s.hash.is_empty(), .None => false })
+    a.is_in_step() && !a.watch[0].is_live() && (match a.watch[0].source { .Some(s) => !s.hash.is_empty(), .None => false })
 }
 
 /// W: begins a party, or copies its invite once more.
 pub fn App.ask_together(mut a: App) {
+    if a.sees_only_light() { a.tell("The film is still on its way. Try that again in a few seconds."); return }
     if !a.can_gather() { a.tell(CANNOT.clone()); return }
     if !a.together.is_empty() && !a.together[0].invite.is_empty() {
         a.orders.push(.Copy(a.together[0].invite.clone()))
@@ -72,7 +76,7 @@ pub fn App.leave_together(mut a: App) {
 
 /// Something was done here with the film: the others hear of it at once, unless it was done for them.
 pub fn App.together_acted(mut a: App) {
-    if a.together.is_empty() || a.together[0].obeying || !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
+    if a.together.is_empty() || a.together[0].obeying || !a.is_in_step() { return }
     let said = a.together[0].party.act(!a.watch[0].paused, a.watch[0].time)
     a.say_together(said)
 }
@@ -95,7 +99,7 @@ pub fn App.tend_together(mut a: App) {
         if had && a.is_watching() { a.tell("This source is not the one your friends watch, so you no longer watch together.") }
         return
     }
-    if !(a.watch[0].stage is .Playing) { return }
+    if !a.is_in_step() { return }
     if !a.together[0].opened {
         a.together[0].opened = true
         a.jobs.push(.TogetherOpen { hash: a.together[0].hash.clone(), on: true, meet: a.together[0].meet.clone() })
@@ -125,7 +129,7 @@ pub fn App.take_together(mut a: App, hash: str, heard: Result<bloodstream.engine
     if a.together.is_empty() || a.together[0].hash != hash { return }
     a.together[0].asking = false
     let .Ok(now) = heard else { return }
-    if !a.is_watching() || !(a.watch[0].stage is .Playing) { return }
+    if !a.is_in_step() { return }
     let before = a.together[0].friends
     for h in now.heard {
         let .Some(said) = a.together[0].party.read(h.says) else { continue }

@@ -71,6 +71,8 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **Skipping.** It feels like one thing or it feels broken, so: the old sound stops with the press, the bar is where it was put from then on, and sound and picture of the new place begin together. Every press counts, however quick, from where the last one goes. While the bar is held the picture follows it, and taking the pointer away goes back. A part that is not here yet begins as soon as two seconds of it are.
 
+**Faster jumps.** A choice in Settings, off to begin with. Then a small release of the film is fetched beside the one that was chosen, and whichever has a picture first is seen, at the start and after every jump. The better one takes over where the film cuts, or after five seconds without a cut, and only once it has enough to stay. When it is about to run dry, the small one takes over before anything stands still. Nothing says so, since there is nothing to do about it: for everything on the screen it is one film, with the length, the chapters, the sounds and the subtitles of the one that was chosen. Another quality, picked while the film plays, has the small one beside it too, and the menu says what the good one has, whichever is seen. A small one that had to stand in because no good one played is not the source the next time. When no small one fits, or the two are not the same film after all, or not in the same language, it plays as it does without. While only the small one is there, a film cannot be watched together yet, and whoever keeps it keeps the good one. The small window has the shape of the good one from when that was first seen. Whoever chooses one of the sounds has that release alone.
+
 ## Keys
 
 | | |

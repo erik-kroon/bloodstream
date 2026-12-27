@@ -1,0 +1,46 @@
+/// A second, light release of a film beside the good one, for “Faster jumps”: it is seen first, and the good one takes over. It has few
+/// bytes for each second, and usually small pieces, so a picture of any place is there soon.
+namespace bloodstream.core
+
+/// The good one has at least so many times its bytes. Otherwise the two would only get into each other's way.
+priv const MUCH_LESS: f64 = 3.0
+/// And no more than this for each second of the film: 3 megabits.
+priv const LIGHT_RATE: f64 = 375_000.0
+/// With fewer who have it, it may well be the slower of the two.
+priv const ENOUGH_PEOPLE: u32 = 8
+
+/// The light release to go with `good`, out of `all` that are known. None when none is light enough, or when the good one is so already.
+/// A film in high dynamic range gets none: the change from one to the other would be a change of all its colors.
+pub fn Wants.light_for(wants: Wants, good: Source, all: [Source]) -> Option<Source> {
+    if good.hash.is_empty() || good.bytes == 0 || good.facts.hdr { return .None }
+    let best: Option<u64> = .None
+    for i in 0..all.len() {
+        if !wants.is_light(good, all[i]) { continue }
+        if best is .None || (best is .Some(b) && wants.goes_before(all[i], all[b])) { best = .Some(i) }
+    }
+    match best { .Some(i) => .Some(all[i].clone()), .None => .None }
+}
+
+priv fn Wants.is_light(wants: Wants, good: Source, s: Source) -> bool {
+    let known = !s.hash.is_empty() && s.hash != good.hash && s.bytes > 0 && !wants.failed.contains(s.key())
+    let plays = s.facts.plays_here() && !s.facts.samples && !s.facts.hdr && s.facts.rip != .Camera && s.facts.quality != .Unknown
+    // What is heard must not change its language on the way.
+    let tongue = s.facts.many_tongues || s.facts.tongues.may_have(wants.speech)
+    let people = s.seeders is .Some(n) && n >= ENOUGH_PEOPLE
+    known && plays && tongue && people && s.rate(wants) <= LIGHT_RATE && s.bytes.to_f64() * MUCH_LESS <= good.bytes.to_f64()
+}
+
+/// Whether `a` is the better one to begin with: first those that surely come faster than they play, then the better picture, up to 720p, since
+/// it is not seen for long, and then the one that most people have for its size.
+priv fn Wants.goes_before(wants: Wants, a: Source, b: Source) -> bool {
+    let (x, y) = (wants.light_places(a), wants.light_places(b))
+    for i in 0..3u64 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+priv fn Wants.light_places(wants: Wants, s: Source) -> [u64; 3] {
+    let people = (s.seeders ?? 0).to_u64()
+    let sure: u64 = if s.is_smooth(wants) { 1 } else { 0 }
+    let picture: u64 = match s.facts.quality { .P2160 | .P1080 => 1, .P720 => 2, _ => 1 }
+    [sure, picture, people * 1_000_000 / (s.rate(wants).to_u64() / 1000 + 1)]
+}

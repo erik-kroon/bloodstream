@@ -6,13 +6,25 @@ Package {
     deps: [
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }
         Dep { name: "bloodstream.engine.host", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
+        Dep { name: "bloodstream.media" }
         Dep { name: "bloodstream.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "bloodstream.player", allow_ffi: true }
         Dep { name: "bloodstream.sound", allow_ffi: true }
+        // The film lies among the layers as in the app's window: see `eye.blood`.
+        Dep { name: "bloodstream.window", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "bloodstream.tools.skips", caps: [.Clock, .Stdio], allow_ffi: true }
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
         // MIT, by Ilias Ism.
         Dep { name: "torr", source: .Git { url: "https://github.com/erik-kroon/bloodtorrent.git", branch: "cast-address" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty] }
     ]
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: [
+            "CACurrentMediaTime", "CARenderer", "CATransaction", "CGColor", "MTLCreateSystemDefaultDevice", "MTLTextureDescriptor", "NSColor", "NSView", "NSWindow", "addSubview:", "addUpdateRect:"
+            "beginFrameAtTime:timeStamp:", "commandBuffer", "commit", "endFrame", "flush", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "initWithContentRect:styleMask:backing:defer:", "initWithFrame:"
+            "layer", "layoutSubtreeIfNeeded", "magentaColor", "newCommandQueue", "newTextureWithDescriptor:", "render", "rendererWithMTLTexture:options:", "setBackgroundColor:", "setBounds:"
+            "setContentView:", "setLayer:", "setStorageMode:", "setUsage:", "setWantsLayer:", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "waitUntilCompleted"
+        ]
+        macos: Link { frameworks: ["AppKit", "Metal", "QuartzCore"] }
+    }
 }

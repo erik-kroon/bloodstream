@@ -7,20 +7,23 @@ namespace bloodstream.tools.stream
 priv const LINES: u64 = 4
 
 /// Takes the watching engine's connections on `listener`, and hands each on to the seeder at `seeder`, what the seeder sends at
-/// most `bps` bytes a second, until `stop`.
+/// most `bps` bytes a second for all of them together, as one line does, until `stop`.
 fn hand_on_slowly(listener: std.os.Fd, seeder: u16, bps: u64, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    // When the line has carried all that was sent so far.
+    let free = Shared.new_mutex<u64>(0)
     std.tasks.parallel_for(LINES) { _ =>
         while !stopped(stop) {
             let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
             match move came {
                 .Ok(a) => {
-                    if !stopped(stop) { pump(a, seeder, bps, stop) }
+                    if !stopped(stop) { pump(a, seeder, bps, free, stop) }
                     std.sys.Net.close_quiet(move a)
                 }
                 .Err(_) => {}
             }
         }
     }
+    Shared.release_mutex(move free)
 }
 
 priv fn stopped(stop: Shared<Atomic<bool>>) -> bool { stop.with { s => s.load(.Acquire) } }
@@ -33,12 +36,12 @@ fn knock_all(port: u16) needs { std.sys.Net } {
     }
 }
 
-priv fn pump(a: std.os.Fd, seeder: u16, bps: u64, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn pump(a: std.os.Fd, seeder: u16, bps: u64, line: Shared<Mutex<u64>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, seeder), .None)
     let .Ok(b) = came else { return }
     let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
     if move opened is .Ok(p) {
-        carry(mut p, a, b, bps, stop)
+        carry(mut p, a, b, bps, line, stop)
         let _closed = (try std.sys.Poll.close(mut p)).is_ok()
     }
     std.sys.Net.close_quiet(move b)
@@ -46,12 +49,11 @@ priv fn pump(a: std.os.Fd, seeder: u16, bps: u64, stop: Shared<Atomic<bool>>) ne
 
 /// What the watching engine `a` says goes to the seeder `b` at once. What the seeder says goes on in pieces of 16 kB, each when the
 /// ones before would have taken their time on a line of `bps`.
-priv fn carry(mut p: std.sys.Poller, a: std.os.Fd, b: std.os.Fd, bps: u64, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn carry(mut p: std.sys.Poller, a: std.os.Fd, b: std.os.Fd, bps: u64, line: Shared<Mutex<u64>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let watched = (try std.sys.Poll.register(mut p, a.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok()
     if !watched || (try std.sys.Poll.register(mut p, b.borrow().raw_fd(), std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable))).is_err() { return }
     let seen: Vec<std.sys.PollEvent> = []
     let chunk = std.bytes.Bytes.with_capacity(64 * 1024)
-    let free_at = std.perf.now_ns()
     while !stopped(stop) {
         seen.clear()
         let woke: Result<u64, std.sys.IoError> = try std.sys.Poll.wait(mut p, mut seen, .Some(100_000_000))
@@ -67,7 +69,8 @@ priv fn carry(mut p: std.sys.Poller, a: std.os.Fd, b: std.os.Fd, bps: u64, stop:
             let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(b, mut chunk, 16 * 1024)
             if got is .Err(_) | .Ok(0) { return }
             if (try std.sys.Net.send(a, chunk)).is_err() { return }
-            free_at = std.num.max(free_at, std.perf.now_ns()) + chunk.len() * 1_000_000_000 / std.num.max(bps, 1)
+            let takes = chunk.len() * 1_000_000_000 / std.num.max(bps, 1)
+            let free_at: u64 = line.with_mutex { mut at => at = std.num.max(at, std.perf.now_ns()) + takes; at }
             let now = std.perf.now_ns()
             if free_at > now { std.time.sleep(std.time.nanos(free_at - now)) }
         }

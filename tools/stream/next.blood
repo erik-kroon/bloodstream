@@ -59,7 +59,7 @@ priv fn season_of(torrent: str, dir: str, films: str) -> bloodstream.engine.host
 }
 
 /// A torrent of its own for the film `film`, which the second engine finds where it looks.
-priv fn own_of(film: str, films: str, piece_mb: u64) -> bloodstream.engine.host.Made needs { std.sys.Fs } fails { Stop } {
+fn own_of(film: str, films: str, piece_mb: u64) -> bloodstream.engine.host.Made needs { std.sys.Fs } fails { Stop } {
     let name = std.path.file_name(film) ?? "film.mkv"
     let made = io(try bloodstream.engine.host.torrent_of_file(film, piece_mb * 1024 * 1024))?
     let place = std.path.join(films, "${torr.sys.slug_name(name)}-${made.hash[..8]}")
