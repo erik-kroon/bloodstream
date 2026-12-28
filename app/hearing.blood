@@ -48,7 +48,7 @@ pub fn Places.made_words(p: Places, key: str, task: bloodstream.words.Task) -> s
 priv fn stretches_of(path: str) -> str { "$path.heard" }
 
 /// One job at a time, as long as the lanes are open.
-fn staff_listen(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+fn staff_listen(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.relay.Pages, bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
     let held = Listener {}
     let whisper: Vec<bloodstream.words.Whisper> = []
     loop {

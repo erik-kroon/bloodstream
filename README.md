@@ -35,6 +35,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.7, and this came after it. To have it now, build it yourself.
 
+- **An MKV at a web address plays on a Mac,** as those of a debrid service are.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 
 ### Linux
@@ -228,7 +229,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
-- An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
+- An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it, whether it comes from other people or from a web address.
 - macOS does not play DTS, Dolby TrueHD and MP2 in a film. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 

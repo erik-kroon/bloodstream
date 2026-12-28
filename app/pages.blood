@@ -1,0 +1,141 @@
+/// Films at an address on the web, for the relay, which reads them a piece at a time: see `relay/pages.blood`. This is what remembers where
+/// each one leads, how large it is, and the last pieces of it, and asks for the rest with `Web`.
+namespace bloodstream
+
+/// So many films are remembered: more than the relay keeps ready.
+priv const MOST_PAGES: u64 = 6
+/// So many bytes of them stay in memory, and none that came at once and are more than a part of that.
+priv const MOST_HELD: u64 = 64 * 1024 * 1024
+priv const MOST_AT_ONCE: u64 = 32 * 1024 * 1024
+struct Paper { key: str, url: str, extra: Vec<(str, str)>, led_to: str = "", size: u64 = 0 }
+struct Scrap { key: str, from: u64, bytes: Vec<u8> }
+/// A question that waits for its answer, and whether that was looked at.
+struct Inquiry { line: u64, key: str, from: u64, looked: bool = false }
+
+struct Papers { pages: Vec<Paper> = [], pieces: Vec<Scrap> = [], asked: Vec<Inquiry> = [] }
+
+fn Papers.know(mut k: Papers, key: str, url: str, extra: [(str, str)]) {
+    if k.pages.find_index({ p => p.key == key }) is .Some(i) {
+        // The same address, asked in another way, may lead elsewhere.
+        if k.pages[i].extra.view_of() != extra { k.pages[i].extra = extra.to_vec(); k.pages[i].led_to = "" }
+        return
+    }
+    if k.pages.len() >= MOST_PAGES {
+        let gone = k.pages[0].key.clone()
+        k.pieces.retain({ p => p.key != gone })
+        let _ = k.pages.remove(0) ?? return
+    }
+    k.pages.push(Paper { key: key.clone(), url: url.clone(), extra: extra.to_vec() })
+}
+
+fn Papers.held(k: Papers, key: str, span: (u64, u64)) -> Option<Vec<u8>> {
+    let size = match k.pages.find_index({ p => p.key == key }) { .Some(i) => k.pages[i].size, .None => 0 }
+    let to = if size > 0 { std.num.min(span.1, size) } else { span.1 }
+    if to <= span.0 { return .None }
+    for p in k.pieces { if p.key == key && p.from <= span.0 && to <= p.from + p.bytes.len() { return .Some(p.bytes.view_of()[span.0 - p.from..to - p.from].to_vec()) } }
+    .None
+}
+
+fn Papers.hold(mut k: Papers, key: str, from: u64, bytes: [u8]) {
+    if bytes.is_empty() || bytes.len() > MOST_AT_ONCE { return }
+    let total: u64 = bytes.len()
+    for p in k.pieces { total += p.bytes.len() }
+    while total > MOST_HELD && !k.pieces.is_empty() {
+        total -= k.pieces[0].bytes.len()
+        let _ = k.pieces.remove(0) ?? return
+    }
+    k.pieces.push(Scrap { key: key.clone(), from, bytes: bytes.to_vec() })
+}
+
+/// "bytes 500-999/8000" is 500 and 8000. Nothing when it does not say how large all of it is.
+fn range_said(s: str) -> Option<(u64, u64)> {
+    if !std.text.lower(s).starts_with("bytes ") { return .None }
+    let halves = s[6..].clone().split("/")
+    if halves.len() != 2 { return .None }
+    let from: Option<u64> = try std.num.parse_u64(halves[0].split("-")[0].trim())
+    let size: Option<u64> = try std.num.parse_u64(halves[1].trim())
+    if from is .Some(a) && size is .Some(n) && a < n { .Some((a, n)) } else { .None }
+}
+
+/// The name of the server in an address, in small letters.
+priv fn server_of(url: str) -> str {
+    let parts = url.split("/")
+    if parts.len() > 2 { std.text.lower(parts[2]) } else { "" }
+}
+
+/// What is said to the server at `to`, of what was to be said at `url`. Another server is not told what lets one in at the first.
+fn said_there(extra: [(str, str)], url: str, to: str) -> Vec<(str, str)> {
+    let same = server_of(url) == server_of(to)
+    [(h.0.clone(), h.1.clone()) for h in extra if same || !(std.text.lower(h.0) == "authorization" || std.text.lower(h.0) == "cookie")]
+}
+
+priv fn hitch_of(why: bloodstream.sources.Trouble) -> bloodstream.relay.Hitch {
+    match why { .Refused(_) => .Refused, .Strange => .Strange, .Offline | .Late => .Late }
+}
+
+pub layer Pages.Web: bloodstream.relay.Pages needs { bloodstream.sources.Web, std.sys.Clock } {
+    let known: Shared<Mutex<Papers>> = Shared.new_mutex(Papers {})
+
+    fn know(key: str, url: str, extra: [(str, str)]) { known.with_mutex { mut k => k.know(key, url, extra) } }
+
+    fn size(key: str) -> u64 { known.with_mutex { mut k => match k.pages.find_index({ p => p.key == key }) { .Some(i) => k.pages[i].size, .None => 0 } } }
+
+    fn held(key: str, span: (u64, u64)) -> Option<Vec<u8>> { known.with_mutex { mut k => k.held(key, span) } }
+
+    fn hold(key: str, from: u64, bytes: [u8]) { known.with_mutex { mut k => k.hold(key, from, bytes) } }
+
+    fn begin(key: str, span: (u64, u64)) -> u64 fails { bloodstream.relay.Hitch } {
+        let found: Option<(str, Vec<(str, str)>)> = known.with_mutex { mut k =>
+            let .Some(i) = k.pages.find_index({ p => p.key == key }) else { return .None }
+            let p: view Paper = k.pages[i]
+            let to = if p.led_to.is_empty() { p.url.clone() } else { p.led_to.clone() }
+            let extra = said_there(p.extra, p.url, to)
+            .Some((to, extra))
+        }
+        let .Some((url, extra)) = found else { fail .Strange }
+        extra.push(("Range", "bytes=${span.0}-${span.1 - 1}"))
+        // Bytes that were squeezed on the way would lie elsewhere.
+        extra.push(("Accept-Encoding", "identity"))
+        let line = bloodstream.sources.Web.begin(url, extra) catch { why => fail hitch_of(why) }
+        known.with_mutex { mut k => k.asked.push(Inquiry { line, key: key.clone(), from: span.0 }) }
+        line
+    }
+
+    fn more(line: u64) -> Option<Vec<u8>> fails { bloodstream.relay.Hitch } {
+        let came = bloodstream.sources.Web.more(line) catch { why => fail hitch_of(why) }
+        let .Some(bytes) = came else { return .None }
+        if bytes.is_empty() { std.time.sleep(std.time.millis(5)); return .Some([]) }
+        let looked = known.with_mutex { mut k => k.asked.any({ a => a.line == line && a.looked }) }
+        if !looked {
+            // A server that begins elsewhere than it was asked to cannot be read in pieces.
+            let .Some((from, size)) = range_said(bloodstream.sources.Web.said(line, "Content-Range")) else { fail .Strange }
+            let at = bloodstream.sources.Web.led_to(line)
+            let fits = known.with_mutex { mut k =>
+                let .Some(i) = k.asked.find_index({ a => a.line == line }) else { return false }
+                k.asked[i].looked = true
+                let .Some(p) = k.pages.find_index({ p => p.key == k.asked[i].key }) else { return false }
+                // Another size is another file.
+                if k.asked[i].from != from || (k.pages[p].size != 0 && k.pages[p].size != size) { return false }
+                k.pages[p].size = size
+                if at.starts_with("https://") && at != k.pages[p].url { k.pages[p].led_to = at.clone() }
+                true
+            }
+            if !fits { fail .Strange }
+        }
+        .Some(bytes)
+    }
+
+    fn hang_up(line: u64) {
+        known.with_mutex { mut k => k.asked.retain({ a => a.line != line }) }
+        bloodstream.sources.Web.hang_up(line)
+    }
+
+    fn go_back(key: str) -> bool {
+        known.with_mutex { mut k =>
+            let .Some(i) = k.pages.find_index({ p => p.key == key }) else { return false }
+            let led = !k.pages[i].led_to.is_empty()
+            k.pages[i].led_to = ""
+            led
+        }
+    }
+}

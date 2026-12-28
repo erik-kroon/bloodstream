@@ -1,0 +1,53 @@
+/// What is remembered of a film at an address: where it leads, how large it is, and what came of it.
+namespace bloodstream
+
+test "where a server sends one on is said nothing of what lets one in at the first" {
+    let extra: Vec<(str, str)> = [("Authorization", "Basic x"), ("Referer", "https://b/"), ("Cookie", "a=b")]
+    assert said_there(extra, "https://a.example/1", "https://A.example/2").len() == 3
+    assert said_there(extra, "https://a.example/1", "https://cdn.example/1") == [("Referer", "https://b/")]
+}
+
+test "a server says where its bytes begin and how many there are in all" {
+    assert range_said("bytes 0-63/12345") == .Some((0, 12_345)) && range_said("Bytes 500-999/8000") == .Some((500, 8000))
+    for bad in ["", "bytes", "bytes */8000", "bytes 0-1/*", "bytes 9000-9001/8000", "0-1/2", "bytes a-b/c", "bytes 1-2/3/4"] { assert range_said(bad) is .None }
+}
+
+test "pieces stay within their room, and those of a film that is forgotten go with it" {
+    let p = Papers {}
+    p.know("web0", "https://a/0", [])
+    let piece: Vec<u8> = Vec.filled(20 * 1024 * 1024, 7)
+    for i in 0..5u64 { p.hold("web0", i * piece.len(), piece) }
+    assert p.pieces.len() == 3 && p.held("web0", (0, 10)) is .None && p.held("web0", (4 * piece.len(), 4 * piece.len() + 10)) == .Some([7, 7, 7, 7, 7, 7, 7, 7, 7, 7])
+    assert p.held("web1", (4 * piece.len(), 4 * piece.len() + 10)) is .None
+    for i in 1..=MOST_PAGES { p.know("web$i", "https://a/$i", []) }
+    assert p.pages.len() == MOST_PAGES && p.pieces.is_empty()
+}
+
+/// A server at `https://door/film` that sends everybody on to `https://cdn/film`, where a file of 1000 bytes is.
+priv layer Hall: bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fail .Offline }
+    fn stop() {}
+    fn begin(url: str, extra: [(str, str)]) -> u64 fails { bloodstream.sources.Trouble } {
+        let asked = extra.any({ e => e.0 == "Range" && e.1 == "bytes=0-99" })
+        if url == "https://door/film" && asked { 1 } else if url == "https://cdn/film" && asked { 2 } else { fail .Refused(403) }
+    }
+    fn more(_line: u64) -> Option<Vec<u8>> fails { bloodstream.sources.Trouble } { .Some(Vec.filled(100, 1)) }
+    fn said(_line: u64, name: str) -> str { if name == "Content-Range" { "bytes 0-99/1000" } else { "" } }
+    fn led_to(_line: u64) -> str { "https://cdn/film" }
+}
+
+test "where an address leads is remembered until it says no" {
+    provide { std.sys.Clock.Live, Hall, Pages.Web } {
+        bloodstream.relay.Pages.know("web1", "https://door/film", [])
+        let first = bloodstream.relay.Pages.begin("web1", (0, 100))?
+        assert first == 1 && bloodstream.relay.Pages.size("web1") == 0
+        assert bloodstream.relay.Pages.more(first)? is .Some(b) && b.len() == 100
+        assert bloodstream.relay.Pages.size("web1") == 1000
+        bloodstream.relay.Pages.hang_up(first)
+        assert bloodstream.relay.Pages.begin("web1", (0, 100))? == 2
+        assert bloodstream.relay.Pages.go_back("web1") && !bloodstream.relay.Pages.go_back("web1")
+        assert bloodstream.relay.Pages.begin("web1", (0, 100))? == 1
+        let no: Result<u64, bloodstream.relay.Hitch> = try bloodstream.relay.Pages.begin("web1", (100, 200))
+        assert no == .Err(.Refused)
+    }
+}

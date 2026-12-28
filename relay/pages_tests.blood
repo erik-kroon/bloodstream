@@ -1,0 +1,94 @@
+/// Reading a film at an address a piece at a time, from a server that hangs up, falls silent, says no, or cannot do it.
+namespace bloodstream.relay
+
+/// How the server answers one question after the other. When there is no more to say, it sends all that was asked for.
+@derive(Copy, Eq)
+priv enum Mood { Whole, Half, Refuses, Strange }
+
+priv struct Told { moods: Vec<Mood>, asked: Vec<(u64, u64)> = [], open: Vec<(u64, u64, bool)> = [], led: bool = false, lines: u64 = 0, held: Vec<(u64, Vec<u8>)> = [] }
+
+/// A file of `size` bytes, each the number of its place.
+priv layer Server(size: u64, move told: Shared<Mutex<Told>>): Pages {
+    fn know(_key: str, _url: str, _extra: [(str, str)]) {}
+    fn size(_key: str) -> u64 { told.with_mutex { mut t => if t.lines > 0 { size } else { 0 } } }
+    fn held(_key: str, span: (u64, u64)) -> Option<Vec<u8>> { told.with_mutex { mut t => for h in t.held { if h.0 <= span.0 && span.1 <= h.0 + h.1.len() { return .Some(h.1.view_of()[span.0 - h.0..span.1 - h.0].to_vec()) } }; .None } }
+    fn hold(_key: str, from: u64, bytes: [u8]) { told.with_mutex { mut t => t.held.push((from, bytes.to_vec())) } }
+    fn begin(_key: str, span: (u64, u64)) -> u64 fails { Hitch } {
+        let mood = told.with_mutex { mut t =>
+            t.asked.push(span)
+            let mood: Mood = if t.moods.is_empty() { .Whole } else { t.moods.remove(0) ?? .Whole }
+            let to = std.num.min(span.1, size)
+            t.open = [(span.0, if mood == .Half { span.0 + (to - span.0) / 2 } else { to }, false)]
+            mood
+        }
+        if mood == .Refuses { fail .Refused }
+        if mood == .Strange { fail .Strange }
+        told.with_mutex { mut t => t.lines += 1; t.led = true; t.lines }
+    }
+    fn more(_line: u64) -> Option<Vec<u8>> fails { Hitch } {
+        told.with_mutex { mut t =>
+            let (from, to, sent) = t.open[0]
+            if sent { return .None }
+            t.open[0].2 = true
+            .Some([(i % 251).to_u8() for i in from..to])
+        }
+    }
+    fn hang_up(_line: u64) {}
+    fn go_back(_key: str) -> bool { told.with_mutex { mut t => let was = t.led; t.led = false; was } }
+}
+
+/// What comes of reading `spans` one after the other from a file of 3 MB, and what the server was asked for.
+priv fn read_all(moods: Vec<Mood>, spans: [(u64, u64)]) -> (Vec<Result<bool, Trouble>>, Vec<(u64, u64)>) {
+    let told = Shared.new_mutex(Told { moods: moods.clone() })
+    let out: Vec<Result<bool, Trouble>> = []
+    provide { Server(3_000_000, told.share()) } {
+        for span in spans {
+            let got: Result<Vec<u8>, Trouble> = try read_page("web1", span, { => true })
+            out.push(match got { .Ok(b) => { let want = std.num.min(span.1, 3_000_000) - span.0; let good = b.len() == want; for i in 0..b.len() { if b[i] != ((span.0 + i) % 251).to_u8() { good = false } }; .Ok(good) }, .Err(why) => .Err(why) })
+        }
+    }
+    let asked = told.with_mutex { mut t => t.asked.clone() }
+    Shared.release_mutex(move told)
+    (out, asked)
+}
+
+test "a small question brings what lies behind it, and what came is not asked for again" {
+    let (got, asked) = read_all([], [(0, 1000), (900, 5000), (2_999_000, 4_000_000)])
+    assert got == [.Ok(true), .Ok(true), .Ok(true)]
+    assert asked == [(0, 524_288), (2_999_000, 3_000_000)]
+}
+
+test "a server that hangs up is asked for the rest, and one that says no is asked anew at the address itself" {
+    let (got, asked) = read_all([.Half], [(0, 1_000_000)])
+    assert got == [.Ok(true)] && asked == [(0, 1_000_000), (500_000, 1_000_000)]
+    let (later, tries) = read_all([.Whole, .Refuses], [(0, 1_000_000), (1_000_000, 2_000_000)])
+    assert later == [.Ok(true), .Ok(true)] && tries.len() == 3
+}
+
+test "a server that goes on saying no, or cannot be read in pieces, is given up" {
+    let (got, asked) = read_all([.Refuses, .Refuses, .Refuses], [(0, 1000)])
+    assert got == [.Err(.Away)] && asked.len() == 1
+    let (strange, once) = read_all([.Strange], [(0, 1000)])
+    assert strange == [.Err(.Away)] && once.len() == 1
+}
+
+test "nothing is asked for a film that nobody waits for" {
+    let told = Shared.new_mutex(Told { moods: [] })
+    provide { Server(3_000_000, told.share()) } {
+        let got: Result<Vec<u8>, Trouble> = try read_page("web1", (0, 1000), { => false })
+        assert got is .Err(.Away)
+    }
+    assert told.with_mutex({ mut t => t.asked.is_empty() })
+    Shared.release_mutex(move told)
+}
+
+test "a page is called by something that does not tell its address, and no torrent is called so" {
+    let key = page_key("https://a.example/secret/film.mkv")
+    assert key.len() == 35 && is_page(key) && !key.contains("secret") && !key.contains("-") && key != page_key("https://a.example/other")
+    assert !is_page("11ea02584fa6351956f35671962ab46354d99060")
+}
+
+test "a clip in the place of a film is known by its size, and nothing that may be right is refused" {
+    assert is_stand_in(26_585, 7_070_000_000)
+    assert !is_stand_in(0, 7_070_000_000) && !is_stand_in(26_585, 0) && !is_stand_in(2_000_000_000, 7_070_000_000) && !is_stand_in(400_000, 9_000_000)
+}

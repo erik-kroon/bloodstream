@@ -113,7 +113,7 @@ pub fn Relay.paint(r: Relay, key: str, track: u64, at: f64, wide: u32) -> Painte
 
 /// Reads what lies right behind the part of the film `key` that is on at `at`, for a picture that began there and is still on screen.
 /// Whether it was read. It gives up when the person goes elsewhere.
-pub fn Relay.look_behind(r: Relay, key: str, track: u64, at: f64) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+pub fn Relay.look_behind(r: Relay, key: str, track: u64, at: f64) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } {
     let found: Option<(u64, Plan)> = r.films.with_mutex { mut all =>
         let .Some(k) = all.find_index({ f => f.key == key }) else { return .None }
         let i = all[k].part_at(at)

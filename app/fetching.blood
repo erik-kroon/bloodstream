@@ -83,7 +83,7 @@ fn begin_source(tools: Tools, s: bloodstream.core.Source, wait_ms: u64) -> blood
 }
 
 /// Goes on with a kept film for some seconds.
-priv fn keep_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: KeepOrder) -> KeepNews needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Process, bloodstream.sound.Codecs } {
+priv fn keep_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: KeepOrder) -> KeepNews needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Fs, std.sys.Process, bloodstream.sound.Codecs } {
     let e = tools.engine
     hands.know(o.source)
     let began: Option<bloodstream.engine.Torrent> = (try begin_source(tools, o.source, RESOLVE_MS)).ok()

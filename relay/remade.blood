@@ -29,7 +29,7 @@ fn Order.remakes(o: Order, t: bloodstream.media.Track) -> bool { if o.abroad { !
 
 /// Makes the first frames of the track `t` anew, from `place` on, and the outlet for the sound that comes out. `Format`
 /// when nothing comes out: then another source has its turn, and nobody gets a silent film.
-fn remade_outlet(e: bloodstream.engine.Engine, o: Order, t: bloodstream.media.Track, place: (u64, Option<bloodstream.media.Mp4>), clock: (u64, u64), keep: () -> bool) -> (bloodstream.media.Outlet, Remake) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } fails { Trouble } {
+fn remade_outlet(e: bloodstream.engine.Engine, o: Order, t: bloodstream.media.Track, place: (u64, Option<bloodstream.media.Mp4>), clock: (u64, u64), keep: () -> bool) -> (bloodstream.media.Outlet, Remake) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } fails { Trouble } {
     let .Some(source) = bloodstream.sound.Source.of(t) else { fail .Format }
     let (units, bytes): (Vec<bloodstream.media.Unit>, Vec<u8>) = ([], [])
     let own: Option<bloodstream.media.Outlet> = .None
@@ -64,7 +64,7 @@ fn remade_outlet(e: bloodstream.engine.Engine, o: Order, t: bloodstream.media.Tr
 /// The sound of a part, made anew: frames with when each begins in ns of the film's clock. `read` is what was read of the part, and
 /// where that begins. When the sound has to hear more of the next part than was read, more is read onto `bytes`. Nothing when it
 /// could not be made.
-fn remade_part(e: bloodstream.engine.Engine, p: Plan, m: Remake, read: (Vec<bloodstream.media.Frame>, u64), mut bytes: Vec<u8>, keep: () -> bool) -> Option<Vec<(Vec<u8>, i64)>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+fn remade_part(e: bloodstream.engine.Engine, p: Plan, m: Remake, read: (Vec<bloodstream.media.Frame>, u64), mut bytes: Vec<u8>, keep: () -> bool) -> Option<Vec<(Vec<u8>, i64)>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } {
     let (frames, from) = read
     let mine = [f for f in frames if f.track == m.track.number]
     let grown: u64 = 0

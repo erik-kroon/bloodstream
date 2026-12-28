@@ -143,7 +143,7 @@ test "a part made of nonsense is none, and nothing ends the program" {
 }
 
 test "the door hands the sound and the picture to a television apart, and to this Mac's own player never" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
         let engine = silent_engine(dir.path())?

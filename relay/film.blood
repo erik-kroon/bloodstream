@@ -114,19 +114,20 @@ priv const MOST_PART: u64 = 192 * 1024 * 1024
 /// No frame of a part is an hour away from where it begins. One that says it is, is damaged.
 priv const NEAR_NS: u64 = 3600 * 1_000_000_000
 
-/// A piece of a file from the engine.
-fn piece(e: bloodstream.engine.Engine, o: Order, from: u64, to: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } { piece_while(e, o, (from, to), { => true })? }
+/// A piece of a file from the engine, or from the web when it is at an address: see `pages.blood`.
+fn piece(e: bloodstream.engine.Engine, o: Order, from: u64, to: u64) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } { piece_while(e, o, (from, to), { => true })? }
 
 /// The same, for as long as `keep` says it is wanted.
-fn piece_while(e: bloodstream.engine.Engine, o: Order, span: (u64, u64), keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn piece_while(e: bloodstream.engine.Engine, o: Order, span: (u64, u64), keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let end = if o.size == 0 { span.1 } else { std.num.min(span.1, o.size) }
     if end <= span.0 { return [] }
+    if is_page(o.hash) { return read_page(o.hash, (span.0, end), keep)? }
     try { e.read_while((o.hash.clone(), o.file), (span.0, end), keep)? } catch { bloodstream.engine.Trouble.Away => fail Trouble.Away, bloodstream.engine.Trouble.Refused { .. } => fail Trouble.Away }
 }
 
 /// Reads what a Matroska file says before it begins, and where one can jump to in it. Only the pieces that say so are fetched:
 /// the beginning, and the list of cues, which can be at the end.
-fn read_header(e: bloodstream.engine.Engine, o: Order, keep: () -> bool) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn read_header(e: bloodstream.engine.Engine, o: Order, keep: () -> bool) -> bloodstream.media.Header needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     try { bloodstream.media.Header.fetch<Trouble>({ from, to, k => piece_while(e, o, (from, to), k)? }, keep)? } catch {
         bloodstream.media.Short { } => fail Trouble.Damaged
         std.Malformed { .. } => fail Trouble.Damaged
@@ -136,7 +137,7 @@ fn read_header(e: bloodstream.engine.Engine, o: Order, keep: () -> bool) -> bloo
 
 /// Finds the `moov` box of an MP4, which says what is in it, by stepping from box to box. Nothing when it is not there, or
 /// is too large to be one.
-fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8], keep: () -> bool) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8], keep: () -> bool) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let (at, window, window_at): (u64, Vec<u8>, u64) = (0, first.to_vec(), 0)
     for _ in 0..64u64 {
         if at < window_at || at.saturating_add(16) > window_at + window.len() {
@@ -212,7 +213,7 @@ fn short_language(code: str) -> str {
 
 /// Makes a film ready to be repacked: which tracks go in, and what they are.
 /// `mp4` is where the frames of an MP4 lie.
-fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header, move mp4: Option<bloodstream.media.Mp4>, keep: () -> bool) -> Film needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } fails { Trouble } {
+fn open_film(e: bloodstream.engine.Engine, o: Order, move h: bloodstream.media.Header, move mp4: Option<bloodstream.media.Mp4>, keep: () -> bool) -> Film needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } fails { Trouble } {
     let .Some(v) = h.video() else { fail .Format }
     let .Some(first) = h.first_cluster else { fail .Damaged }
     let parts = h.parts()
@@ -265,7 +266,7 @@ priv fn needs_first_frame(codec: str) -> bool { codec == "A_AC3" || codec == "A_
 
 /// The first frames of `track`, about `look` bytes of the film, and the bytes that they lie in. `place` is where the first cluster is, or
 /// where the frames of an MP4 lie. The last says whether there is no more to be had.
-fn opening_frames(e: bloodstream.engine.Engine, o: Order, place: (u64, Option<bloodstream.media.Mp4>), about: (u64, u64), keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>, bool) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn opening_frames(e: bloodstream.engine.Engine, o: Order, place: (u64, Option<bloodstream.media.Mp4>), about: (u64, u64), keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>, bool) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let (track, look) = about
     if place.1 is .Some(m) {
         let (frames, bytes) = gather(e, o, m.first_frames(track, OPENING), keep)?
@@ -281,7 +282,7 @@ fn opening_frames(e: bloodstream.engine.Engine, o: Order, place: (u64, Option<bl
 priv const OPENING: u64 = 64
 
 /// The first frame of `track`, in pieces that double until it is there.
-priv fn first_frame(e: bloodstream.engine.Engine, o: Order, place: (u64, Option<bloodstream.media.Mp4>), track: u64, keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+priv fn first_frame(e: bloodstream.engine.Engine, o: Order, place: (u64, Option<bloodstream.media.Mp4>), track: u64, keep: () -> bool) -> Vec<u8> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let look = FIRST_LOOK
     while look <= LAST_LOOK {
         let (frames, bytes, all) = opening_frames(e, o, place, (track, look), keep)?
@@ -297,7 +298,7 @@ priv const NEAR_BYTES: u64 = 256 * 1024
 
 /// The bytes of `frames`, which say where they lie in the file, and the frames as they lie in those bytes. One that is not all there is
 /// left out.
-fn gather(e: bloodstream.engine.Engine, o: Order, frames: [bloodstream.media.Frame], keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn gather(e: bloodstream.engine.Engine, o: Order, frames: [bloodstream.media.Frame], keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let order: Vec<(u64, u64)> = [(f.from, f.to) for f in frames if f.to > f.from]
     order.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
     // Which pieces of the file they make, and where each piece begins among the bytes.
@@ -347,7 +348,7 @@ fn Film.plan(f: Film, i: u64) -> Option<Plan> {
     .Some(Plan { order: Order { hash: f.hash.clone(), file: f.file, size: f.size }, tick_ns: f.header.tick_ns, zero: f.parts[0].start, video: f.video, part: f.parts[i], next, outlets: f.outlets.clone(), texts, pictures: f.pictures.clone(), remake: match f.remake { .Some(m) => .Some(m.copied()), .None => .None }, frames })
 }
 
-fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Cut needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } fails { Trouble } {
+fn Plan.cut(p: Plan, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Cut needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } fails { Trouble } {
     let from = p.part.from
     let frames_read: Vec<bloodstream.media.Frame> = []
     let mine: Vec<bloodstream.media.Frame> = []
@@ -459,12 +460,12 @@ fn Film.behind(f: Film, i: u64) -> Option<Plan> {
 }
 
 /// The lines of the subtitles that lie between `part.from` and `part.to` and are still on screen at `part.start`.
-fn Plan.lines_on_screen(p: Plan, e: bloodstream.engine.Engine, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn Plan.lines_on_screen(p: Plan, e: bloodstream.engine.Engine, keep: () -> bool) -> Vec<(u64, bloodstream.media.Line)> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     p.words_after(e, p.seconds(p.part.start.to_i64()), keep)?.lines
 }
 
 /// The subtitles that lie between `part.from` and `part.to`, and of the lines those that end after `after` seconds of the film.
-fn Plan.words_after(p: Plan, e: bloodstream.engine.Engine, after: f64, keep: () -> bool) -> Words needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn Plan.words_after(p: Plan, e: bloodstream.engine.Engine, after: f64, keep: () -> bool) -> Words needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let (frames, bytes): (Vec<bloodstream.media.Frame>, Vec<u8>) = ([], [])
     if p.frames is .Some(all) {
         let read = gather(e, p.order, [f for f in all if p.texts.any({ t => t.number == f.track })], keep)?
@@ -516,7 +517,7 @@ fn Film.shape(f: Film) -> Option<(u64, u64)> {
 }
 
 /// The chapters whose list begins at `at` in the file: its head first, and then all of it, if it is no larger than a list can be.
-fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstream.media.Marker> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn chapters_at(e: bloodstream.engine.Engine, o: Order, at: u64) -> Vec<bloodstream.media.Marker> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     let head = piece(e, o, at, at.saturating_add(16))?
     let read: Option<bloodstream.media.Element> = try bloodstream.media.Element.read(head, 0)
     let .Some(list) = read else { fail .Damaged }

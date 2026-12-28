@@ -22,7 +22,7 @@ priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<
 }
 
 /// The workers of the engine's lane, who also have the relay to look at the beginning of a film.
-priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Random, bloodstream.sound.Codecs, std.sys.Poll, std.tasks.Tasks } {
+priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.relay.Pages, bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Random, bloodstream.sound.Codecs, std.sys.Poll, std.tasks.Tasks } {
     std.tasks.parallel_for(Lane.Engine.workers()) { _ =>
         let rx = jobs.share()
         let tx = out.share()
@@ -211,17 +211,18 @@ priv const RESOLVE_MOST_NS: u64 = 120_000_000_000
 
 /// Begins with a source: has the engine fetch it, finds the film in it, and has the relay look at its beginning.
 /// `voice` is the language and the sound that were asked for.
-priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
+priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> Done needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
     match (try opening_job(tools, relay, hands, source, voice, try_number)) {
         .Ok((file, p)) => .Opened { try_number, file, film: .Ok(p) }
         .Err(why) => .Opened { try_number, file: 0, film: .Err(why) }
     }
 }
 
-priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } fails { bloodstream.relay.Trouble } {
-    // An address plays as it is.
+priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } fails { bloodstream.relay.Trouble } {
+    // An address plays as it is, but for an MKV, which macOS does not open there: the relay reads that a piece at a time, and repacks it.
     if source.hash.is_empty() {
         if !source.url.starts_with("https://") && !source.plain { fail .Away }
+        if !WHOLE && source.may_be_matroska() && relay.prepare_page((source.url.clone(), source.headers), source.bytes, voice, { => hands.wants(try_number) })? is .Some(p) { return (0, p) }
         return (0, bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone(), headers: source.headers.clone() })
     }
     let e = tools.engine
@@ -267,7 +268,7 @@ pub fn pick_file(s: bloodstream.core.Source, t: bloodstream.engine.Torrent) -> O
 
 /// Has the relay look at the film as a television needs it, and opens the door to it: the address, and how long the film is. Or why not,
 /// in words that `casting.blood` tells apart. It gives up once `keep` says no, and then the door leads where it led before.
-priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, away: Away, keep: () -> bool) -> Result<(bloodstream.relay.Address, f64), str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
+priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, away: Away, keep: () -> bool) -> Result<(bloodstream.relay.Address, f64), str> needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
     let known: Option<bloodstream.engine.Torrent> = (try tools.engine.torrent(away.hash)).ok()
     let .Some(t) = known else { return .Err("not buffer in time") }
     let .Some(i) = t.files.find_index({ f => f.index == away.file }) else { return .Err("not buffer in time") }
@@ -282,7 +283,7 @@ priv fn door_job(tools: Tools, relay: bloodstream.relay.Relay, away: Away, keep:
 }
 
 /// Sends a film to a Chromecast: the engine tells it the address.
-priv fn cast_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
+priv fn cast_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, bloodstream.sound.Codecs } {
     let (at, length) = match door_job(tools, relay, away, { => !hands.is_stopping() }) { .Ok(both) => both, .Err(why) => return .Err(.Refused { status: 0, why }) }
     let sent = try tools.engine.cast(bloodstream.engine.Sending { to: away.to.clone(), port: at.port, path: at.path, title: away.title.clone(), length, start: away.start, words: away.caption is .Some(_), paused: away.paused })
     // One that never came for the film is kept from it, by its network or by a firewall. That is worth saying apart.
@@ -291,7 +292,7 @@ priv fn cast_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, awa
 }
 
 /// Has a film ready for a television with AirPlay, and says where that finds it.
-priv fn beam_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<str, str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, bloodstream.sound.Codecs } {
+priv fn beam_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, away: Away) -> Result<str, str> needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, bloodstream.sound.Codecs } {
     let .Some(me) = address_here() else { return .Err("no network") }
     match door_job(tools, relay, away, { => hands.wants_beam() }) { .Ok((at, _)) => .Ok("http://$me:${at.port}${at.path}"), .Err(why) => .Err(why) }
 }
@@ -330,7 +331,7 @@ priv const AHEAD_BEHIND: f64 = 0.03
 /// Has the first minute of the next episode here before the one that plays is over, and has the relay look at it, so that it
 /// begins from what is here. What is left of the episode that plays comes first. It gives up as soon as the next episode is not
 /// wanted any more, and afterwards nothing is fetched that nobody watches.
-priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, job: Job) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
+priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, job: Job) needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } {
     let .Ahead { source, language, playing, try_number, .. } = job else { return }
     // An address plays as it is, and there is nothing to fetch.
     if source.hash.is_empty() || !hands.wants_coming(try_number) { return }
@@ -353,7 +354,7 @@ priv fn ahead_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, jo
 
 /// Whether what is left of the file that plays is here, from a little before where it is to its end. Reading it waits until it is,
 /// and has the engine fetch it first. A film from an address has nothing to wait for.
-priv fn rest_is_here(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, playing: Played, keep: () -> bool) -> bool needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+priv fn rest_is_here(e: bloodstream.engine.Engine, relay: bloodstream.relay.Relay, playing: Played, keep: () -> bool) -> bool needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
     if playing.hash.is_empty() { return true }
     // All of it when nobody knows where it is.
     let share = if playing.share >= AHEAD_BEHIND { std.f64.min(playing.share, 1.0) - AHEAD_BEHIND } else { 0.0 }

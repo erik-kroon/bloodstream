@@ -53,9 +53,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
     provide { std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.sound.Codecs, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, MainLoop, Ignition.Itself(program, tmp) } {
         if std.os.target() is .MacOs {
-            provide { bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac } { run_bloodstream(places, move rehearsal) }
+            provide { bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac, Pages.Web } { run_bloodstream(places, move rehearsal) }
         } else {
-            provide { bloodstream.sources.linux.Curl, bloodstream.sources.linux.Web.Curl } { run_bloodstream(places, move rehearsal) }
+            provide { bloodstream.sources.linux.Curl, bloodstream.sources.linux.Web.Curl, Pages.Web } { run_bloodstream(places, move rehearsal) }
         }
     }
 }

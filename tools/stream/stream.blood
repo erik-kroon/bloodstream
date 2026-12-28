@@ -27,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         std.sys.Stdio.eprintln("       stream <season.torrent --files dir | --seed first.mkv --then second.mkv> --next [--ahead] [--slow kB/s] [--wait s]")
         return 2
     }
-    provide { std.tasks.PoolTasks, std.os.Libc, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } {
+    provide { std.tasks.PoolTasks, std.os.Libc, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs, bloodstream.relay.Pages.None } {
         let good = try { trial(ask)? } catch {
             Stop { why } => { std.sys.Stdio.eprintln("stopped: $why"); false }
         }
@@ -115,7 +115,7 @@ fn Log.say(l: Log, what: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${ms / 1000}.${frac[1..]} s  $what")
 }
 
-priv fn trial(a: Ask) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn trial(a: Ask) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let log = Log { began: std.perf.now_ns(), far: a.far, skips: a.skips, notes: a.notes, words: a.words, cast_port: a.cast_port.to_u16(), cast_from: a.cast_from.to_f64(), door: a.door, airplay: a.airplay, stereo: a.stereo, apart: a.apart }
     if a.play is .Some(url) { return play_address(url, log)? }
     let folder = match a.folder { .Some(f) => f.clone(), .None => std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "bs-${std.perf.now_ns() % 1_000_000_007}") }
@@ -201,7 +201,7 @@ priv fn end(move child: std.sys.IoChild, e: bloodstream.engine.Engine) needs { s
 }
 
 /// Starts the engine that the app would have, adds the torrent, and plays the film.
-priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.engine.host.Trial>, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.engine.host.Trial>, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let home = std.path.join(folder, "engine")
     let films = std.path.join(home, "films")
     let started = match trial { .Some(t) => try bloodstream.engine.host.start_trial(program, home, films, t), .None => try bloodstream.engine.host.start(program, home, films) }
@@ -212,7 +212,7 @@ priv fn watch(program: str, folder: str, link: str, trial: Option<bloodstream.en
     out?
 }
 
-priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     wait_up(e)?
     log.say("the engine is up")
     let whole = if link.starts_with("magnet:") { link.clone() } else { io(try std.path.resolve(link))? }
@@ -247,7 +247,7 @@ priv fn fetch(e: bloodstream.engine.Engine, link: str, log: Log) -> bool needs {
 }
 
 /// Has the relay look at the file, and plays it: its beginning, its middle, and back near the beginning.
-priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let p = try { relay.prepare(order)? } catch { why => fail Stop { why: "the relay said $why" } }
     // Where the player reads the file by itself, it is told which sound to play, and says what the subtitles say.
     let tracks = bloodstream.player.Tracks { sound: match p.sounds.find_index({ c => c.number == p.sound }) { .Some(i) => .Some(p.sounds[i].place), .None => .None }, words: if p.captions.is_empty() { .None } else { .Some(p.captions[0].place) } }
@@ -379,7 +379,7 @@ priv fn tenths_ms(ms: u64) -> str {
 }
 
 /// Watches the film through a peer that hands on what the second engine sends no faster than `bps` bytes a second.
-priv fn watch_slowly(program: str, folder: str, made: bloodstream.engine.host.Made, seeder: u16, bps: u64, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn watch_slowly(program: str, folder: str, made: bloodstream.engine.host.Made, seeder: u16, bps: u64, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let listener = io(try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {}))?
     let named: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(listener)
     let .Ok(port) = named else {
@@ -415,7 +415,7 @@ priv fn plays_on(mut p: bloodstream.player.Player, seconds: f64) -> f64 needs { 
 
 /// Reads the last five minutes of the film through the relay, as the next episode's job does, and says until when somebody speaks.
 /// `film` is its key and how long it is.
-priv fn hear_the_end(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, film: (str, f64), log: Log) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets } {
+priv fn hear_the_end(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, film: (str, f64), log: Log) needs { bloodstream.relay.Pages, std.sys.Net, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets } {
     let (key, length) = film
     let share = if length > 300.0 { 1.0 - 300.0 / length } else { 0.0 }
     let heard = relay.hear_rest((order.hash.clone(), order.file), share, { => true })

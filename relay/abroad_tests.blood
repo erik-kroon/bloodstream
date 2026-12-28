@@ -3,7 +3,7 @@ namespace bloodstream.relay
 
 /// What a relay with one film for a television answers to `asked`, one after the other, "HERE" being the path to that film. The last is asked
 /// once the door is shut. And whether anybody had come before and after the first of them.
-priv fn answers(caption: Option<Caption>, asked: [str]) -> (Vec<str>, bool, bool) needs { std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } fails { std.sys.IoError, std.os.Errno } {
+priv fn answers(caption: Option<Caption>, asked: [str]) -> (Vec<str>, bool, bool) needs { Pages, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } fails { std.sys.IoError, std.os.Errno } {
     let dir = std.test.TempDir.new_in("/tmp", "bs")?
     defer std.test.TempDir.close_quiet(move dir)
     let engine = silent_engine(dir.path())?
@@ -28,7 +28,7 @@ priv fn answers(caption: Option<Caption>, asked: [str]) -> (Vec<str>, bool, bool
 }
 
 test "the door leads a television to its film, and nobody anywhere else" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         let (said, before, after) = answers(.None, ["GET HERE/film.m3u8", "OPTIONS HERE/film.m3u8", "GET /0123456789abcdef0123456789abcdef/k-tv/film.m3u8", "GET HERE/../other/film.m3u8", "POST HERE/film.m3u8", "GET HERE/w0.vtt", "GET //k-tv/film.m3u8", "GET HERE/film.m3u8"])?
         assert said[0].starts_with("HTTP/1.1 200") && said[0].contains("Access-Control-Allow-Origin: *") && said[0].contains("\n3.m4s\n") && !before && after
         // It asks whether it may before it does.
@@ -41,7 +41,7 @@ test "the door leads a television to its film, and nobody anywhere else" {
 }
 
 test "the subtitles go to a television part by part, moved as somebody moved them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         let words = Caption { name: "Full \"SDH\"", language: "eng", lines: [bloodstream.media.Line { from: 3.5, to: 4.5, text: "Hello <there>" }], shift: 0.25 }
         let (said, _, _) = answers(.Some(words), ["GET HERE/tv.m3u8", "GET HERE/words.m3u8", "GET HERE/w0.vtt", "GET HERE/w1.vtt", "GET HERE/w2.vtt", "GET HERE/w99.vtt", "GET HERE/tv.m3u8"])?
         assert said[0].contains("TYPE=SUBTITLES") && said[0].contains("NAME=\"Full 'SDH'\"") && said[0].contains("SUBTITLES=\"words\"\nfilm.m3u8")

@@ -326,7 +326,7 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             a.watch[0].file = file
             a.watch[0].length = p.length
             a.watch[0].playable = .Some(p.clone())
-            if a.settings.screen != .Here { if a.pretends { a.tell("${screen_app(a.settings.screen)} would open it.") } else { a.jobs.push(.Outside { url: p.url.clone(), app: screen_app(a.settings.screen) }) }; return }
+            if a.settings.screen != .Here { if a.pretends { a.tell("${screen_app(a.settings.screen)} would open it.") } else { a.jobs.push(.Outside { url: if a.watch[0].source is .Some(s) && s.hash.is_empty() { s.url.clone() } else { p.url.clone() }, app: screen_app(a.settings.screen) }) }; return }
             let start = a.watch[0].start
             a.watch[0].stage = .Playing
             a.watch[0].stalled = true

@@ -91,7 +91,7 @@ pub fn Relay.shut_door(r: Relay) { r.door.with_mutex { mut d => d.open = false; 
 pub fn Relay.was_visited(r: Relay) -> bool { r.door.with_mutex { mut d => d.came } }
 
 /// Answers who comes to the door, while there is one, until the relay stops.
-fn Relay.serve_guests(r: Relay) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock, bloodstream.sound.Codecs } {
+fn Relay.serve_guests(r: Relay) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, std.sys.Clock, bloodstream.sound.Codecs } {
     while !r.is_stopping() {
         let fd = r.door.with_mutex { mut d =>
             if d.open { d.holds += 1; return d.fd }
@@ -113,7 +113,7 @@ fn Relay.serve_guests(r: Relay) needs { bloodstream.engine.Sockets, std.sys.Net,
     r.door.with_mutex { mut d => if d.fd >= 0 && d.holds == 0 { std.sys.Net.close_quiet(std.os.from_raw(d.fd)); d.fd = -1; d.open = false } }
 }
 
-priv fn Relay.answer_guest(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
+priv fn Relay.answer_guest(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } {
     let rest = std.bytes.Bytes.new()
     let until = std.perf.now_ns() + ASKING_NS
     let .Some(head) = bloodstream.engine.Head.read_while(caller, mut rest, { => !r.is_stopping() && std.perf.now_ns() < until }) else { return }
@@ -140,7 +140,7 @@ priv fn Relay.answer_guest(r: Relay, caller: std.os.Fd) needs { bloodstream.engi
 
 /// What the subtitles say in part `i` of the film `key`, as a file of its own. Those inside the film are read from it, unless the part
 /// was played already. Nothing when they did not come.
-priv fn Relay.words_of(r: Relay, key: str, i: u64, c: Caption, keep: () -> bool) -> Option<str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+priv fn Relay.words_of(r: Relay, key: str, i: u64, c: Caption, keep: () -> bool) -> Option<str> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } {
     let todo: Vec<(Option<u64>, Plan)> = r.films.with_mutex { mut all =>
         let out: Vec<(Option<u64>, Plan)> = []
         if c.track is .None { return out }

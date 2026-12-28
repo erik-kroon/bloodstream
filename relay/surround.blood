@@ -78,7 +78,7 @@ fn Slice.row(s: Slice, frames: [bloodstream.media.Frame], bytes: [u8]) -> Option
 
 /// The part as an MP4 with nothing but the sound. Nothing when the sound is not there, or so damaged that it would not be the sound of the
 /// film any more: a television that hears that asks again, gives up, and gets the film in stereo.
-fn Slice.cut(s: Slice, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+fn Slice.cut(s: Slice, e: bloodstream.engine.Engine, number: u32, keep: () -> bool) -> Option<Vec<u8>> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     if s.frames is .Some(all) {
         let (frames, bytes) = gather(e, s.order, all, keep)?
         let (units, row) = s.row(frames, bytes)?
@@ -154,7 +154,7 @@ fn part_named(name: str) -> Option<(str, u64)> {
 }
 
 /// Answers a television that wants part `i` of the sound of the film `key`.
-fn Relay.answer_sound(r: Relay, caller: std.os.Fd, key: str, i: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+fn Relay.answer_sound(r: Relay, caller: std.os.Fd, key: str, i: u64) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } {
     let slice: Option<Slice> = r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].slice(i) } else { .None } }
     let .Some(s) = slice else { return tell(caller, 404, ("", true), []) }
     let cut: Result<Option<Vec<u8>>, Trouble> = try s.cut(r.engine, i.to_u32(), { => r.wanted(caller) })

@@ -9,7 +9,7 @@ pub struct Spoken { pub from: f64, pub to: f64, pub rate: u32 = 0, pub samples: 
 
 /// The sound of the part of the film `key` that plays at `at` seconds, once it is here, for as long as `keep` says. Nothing when the
 /// relay has no such film, or the sound of that part did not come or could not be read.
-pub fn Relay.spoken_at(r: Relay, key: str, at: f64, keep: () -> bool) -> Option<Spoken> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+pub fn Relay.spoken_at(r: Relay, key: str, at: f64, keep: () -> bool) -> Option<Spoken> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } {
     let found: Option<(Plan, bloodstream.media.Track, f64, bool)> = r.films.with_mutex { mut all =>
         let .Some(k) = all.find_index({ f => f.key == key }) else { return .None }
         if all[k].parts.is_empty() { return .None }
@@ -31,7 +31,7 @@ fn Film.listens(f: Film) -> bool {
 }
 
 /// The frames of the sound `track` in a part, and the bytes that they lie in.
-priv fn Plan.sound_of(p: Plan, e: bloodstream.engine.Engine, track: u64, keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {
+priv fn Plan.sound_of(p: Plan, e: bloodstream.engine.Engine, track: u64, keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages } fails { Trouble } {
     if p.frames is .Some(all) { return gather(e, p.order, [f for f in all if f.track == track], keep)? }
     let .Some(to) = p.part.to else { return ([], []) }
     if to <= p.part.from || to - p.part.from > MOST_SPOKEN { return ([], []) }

@@ -33,6 +33,7 @@ pub shareable extern service Net {
     // For what never ends: see `line.blood`.
     @objc("suspend") fn rest(task: mackit.base.Ref)
     @objc("setValue:forHTTPHeaderField:") fn say(request: mackit.base.Ref, value: mackit.base.Ref, name: mackit.base.Ref)
+    @objc("valueForHTTPHeaderField:") fn field(answer: mackit.base.Ref, name: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("setLength:") fn cut(all: mackit.base.Ref, to: u64)
     @c_symbol("bloodstream_web_line_came") fn line_came_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     priv fn signal(count: i64) -> mackit.base.Ref = "dispatch_semaphore_create"
@@ -124,6 +125,10 @@ pub layer Web.Mac: bloodstream.sources.Web needs { Net, mackit.base.Cf, mackit.b
     fn begin(url: str, extra: [(str, str)]) -> u64 fails { bloodstream.sources.Trouble } { begin_line((endless, long_ears), url, extra, closing)? }
 
     fn more(line: u64) -> Option<Vec<u8>> fails { bloodstream.sources.Trouble } { more_of(line, closing)? }
+
+    fn said(line: u64, name: str) -> str { said_of(line, name) }
+
+    fn led_to(line: u64) -> str { origin_of(line) }
 
     fn hang_up(line: u64) { end_line(line) }
 

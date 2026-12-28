@@ -62,7 +62,7 @@ priv fn with_relay(use_it: (Relay, std.os.Fd) -> ()) needs { std.sys.Net, std.sy
 }
 
 test "a channel with the sound of European television is made into parts with a sound that macOS plays" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         let all = channel(9)
         let checked = false
         with_relay() { r, listener =>

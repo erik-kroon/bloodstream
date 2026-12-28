@@ -12,6 +12,10 @@ pub shareable service Web {
     fn begin(_url: str, _extra: [(str, str)]) -> u64 fails { Trouble } { fail .Offline }
     /// What came since the last time, which can be nothing. None at its end.
     fn more(_line: u64) -> Option<Vec<u8>> fails { Trouble } { .None }
+    /// What the server says of `name` before the bytes, or "" when it says nothing of it. Known once the first bytes came, as is `led_to`.
+    fn said(_line: u64, _name: str) -> str { "" }
+    /// The address that the bytes come from, which is another one when a server sent it on.
+    fn led_to(_line: u64) -> str { "" }
     /// Nobody listens any more. Once for each `begin`.
     fn hang_up(_line: u64) {}
     /// Gives up all that is under way, and whatever comes after. For when the app closes.

@@ -59,9 +59,11 @@ priv fn Source.road(s: Source) -> Road {
     if std.text.lower(s.url).split("#")[0].split("?")[0].contains(".m3u") { .Playlist } else { .File }
 }
 
-/// Whether it plays here, as far as anybody can tell before. The relay repacks an MKV out of a torrent, and nobody does that with one at an
-/// address, which macOS does not open.
-pub fn Source.plays_here(s: Source) -> bool { s.facts.plays_here() && !(std.os.macos() && s.road() is .File && s.facts.container is .Mkv) }
+/// Whether it plays here, as far as anybody can tell before.
+pub fn Source.plays_here(s: Source) -> bool { s.facts.plays_here() }
+
+/// Whether there may be an MKV at its address: it says so, or it does not say what it is. Then the first bytes tell.
+pub fn Source.may_be_matroska(s: Source) -> bool { s.url.starts_with("https://") && s.road() is .File && s.facts.container is .Mkv | .Unknown }
 
 /// How much else would change if this came in the place of `l`, from 0 for nothing. The add-on counts most, then what one hears, and
 /// then how it comes here, since what played that way once does so again.
