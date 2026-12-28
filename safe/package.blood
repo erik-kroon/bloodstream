@@ -1,0 +1,12 @@
+/// Where a secret is kept that nobody else may read: what an account gave Bloodstream once somebody signed in. On a Mac that is the
+/// Keychain, and on Linux a file that only this person can open. A password never gets here, since Bloodstream never sees one.
+Package {
+    name: "bloodstream.safe"
+    caps: [.Fs]
+    test_caps: [.Env, .Fs]
+    deps: [Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["SecItemAdd", "SecItemCopyMatching", "SecItemDelete", "dataUsingEncoding:"]
+        macos: Link { frameworks: ["Foundation", "Security"] }
+    }
+}

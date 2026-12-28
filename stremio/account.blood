@@ -1,0 +1,72 @@
+/// Asks Stremio's servers. Signing in happens on its own page in the browser, so no password ever comes here. What comes is a key, which stands
+/// for the person until they sign out: it is never written into an address, a message or a log.
+namespace bloodstream.stremio
+
+priv const LINK: str = "https://link.stremio.com/api/v2/"
+priv const API: str = "https://api.strem.io/api/"
+priv const SMALL: u64 = 1024 * 1024
+/// A large library is some megabytes.
+priv const LARGE: u64 = 64 * 1024 * 1024
+
+/// The page where somebody signs in, and the code that this sign-in goes by.
+@derive(Eq)
+pub struct Link { pub code: str, pub page: str }
+
+priv fn trouble_of(why: bloodstream.sources.Trouble) -> Trouble { match why { .Strange => .Damaged, _ => .Away } }
+
+priv fn get(url: str) -> Vec<u8> needs { bloodstream.sources.Web } fails { Trouble } {
+    match move (try bloodstream.sources.Web.get(url, SMALL)) { .Ok(b) => b, .Err(why) => fail trouble_of(why) }
+}
+
+/// Asks the library for something. `rest` is what comes after the key, as JSON.
+priv fn ask(what: str, key: str, rest: str) -> Vec<u8> needs { bloodstream.sources.Web } fails { Trouble } {
+    match move (try bloodstream.sources.Web.post("$API$what", "{\"authKey\":${std.json.encode(key)}$rest}", LARGE)) { .Ok(b) => b, .Err(why) => fail trouble_of(why) }
+}
+
+/// Begins to sign in. The page is opened in the browser, so it has to be one of Stremio's.
+pub fn begin_link() -> Link needs { bloodstream.sources.Web } fails { Trouble } {
+    let answer = get("${LINK}create?type=Create")?
+    let c = result_of(answer)?
+    let link = Link { code: words(c, "code"), page: words(c, "link") }
+    if !is_plain(link.code) || !is_theirs(link.page) { fail .Damaged }
+    link
+}
+
+/// Letters and digits, and not many.
+priv fn is_plain(code: str) -> bool { !code.is_empty() && code.len() <= 64 && std.bytes.of_str(code).all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }) }
+
+/// A page of link.stremio.com, with nothing in it that a program could take for something else.
+priv fn is_theirs(page: str) -> bool {
+    let start = "https://link.stremio.com/"
+    page.starts_with(start) && page.len() <= 200 && std.bytes.of_str(page).all({ b => b > ' ' && b < 127 && b != '"' && b != '\\' && b != '\'' })
+}
+
+/// The key, once somebody signed in on the page, and nothing until then.
+pub fn read_link(code: str) -> Option<str> needs { bloodstream.sources.Web } fails { Trouble } {
+    let answer = get("${LINK}read?type=Read&code=$code")?
+    if error_code(std.json.Cursor.new(answer)) == NOT_YET { return .None }
+    let c = result_of(answer)?
+    let key = words(c, "authKey")
+    if key.is_empty() || key.len() > 1000 { fail .Damaged }
+    .Some(key)
+}
+
+/// All of the library.
+pub fn fetch_library(key: str) -> Vec<Item> needs { bloodstream.sources.Web } fails { Trouble } {
+    read_items(ask("datastoreGet", key, ",\"collection\":\"libraryItem\",\"ids\":[],\"all\":true")?)?
+}
+
+/// What changed there since `stock`.
+pub fn fetch_changes(key: str, stock: Stock) -> Vec<Item> needs { bloodstream.sources.Web } fails { Trouble } {
+    let ids = stock.behind(read_changes(ask("datastoreMeta", key, ",\"collection\":\"libraryItem\"")?)?)
+    if ids.is_empty() { return [] }
+    let items = read_items(ask("datastoreGet", key, ",\"collection\":\"libraryItem\",\"ids\":${std.json.encode(ids)},\"all\":false")?)?
+    // Only what was asked for.
+    let wanted: Set<str> = Set.new()
+    for id in move ids { let _ = wanted.insert(id) }
+    items.retain({ i => wanted.contains(i.id) })
+    items
+}
+
+/// Ends the session there. When nobody is reached the key is forgotten here all the same.
+pub fn sign_out(key: str) needs { bloodstream.sources.Web } { let _ = (try ask("logout", key, "")).is_ok() }

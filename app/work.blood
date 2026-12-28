@@ -2,7 +2,7 @@
 namespace bloodstream
 
 /// The workers of one lane. Each takes a job, does it and takes the next, until the lane is closed.
-priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands) needs { bloodstream.sources.Web, bloodstream.safe.Safe, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     // The answers of add-ons and the posters are kept within their room. Once, at the start, by the lane of the disk.
     if lane == .Disk { tools.shelf.trim(ANSWERS_ROOM) }
     std.tasks.parallel_for(lane.workers()) { _ =>
@@ -22,7 +22,7 @@ priv fn staff_lane(lane: Lane, jobs: std.sync.Receiver<Job>, out: std.sync.Sink<
 }
 
 /// The workers of the engine's lane, who also have the relay to look at the beginning of a film.
-priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.relay.Pages, bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Random, bloodstream.sound.Codecs, std.sys.Poll, std.tasks.Tasks } {
+priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, tools: Tools, hands: Hands, relay: bloodstream.relay.Relay) needs { bloodstream.relay.Pages, bloodstream.sources.Web, bloodstream.safe.Safe, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Process, std.sys.Random, bloodstream.sound.Codecs, std.sys.Poll, std.tasks.Tasks } {
     std.tasks.parallel_for(Lane.Engine.workers()) { _ =>
         let rx = jobs.share()
         let tx = out.share()
@@ -71,7 +71,7 @@ fn ring_bell(bell: i32) -> bool needs { std.sys.Net } {
     rang
 }
 
-priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
+priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.safe.Safe, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Process } {
     let shelf = tools.shelf
     let e = tools.engine
     match job {
@@ -114,6 +114,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         .SaveAirings(text) => { let _ = save_whole(tools.places.airings(), text); .None }
         .Marks(show) => .Some(.Marks { show: show.clone(), marks: find_marks(tools.places, show) })
         .Renewal(errand) => do_renewal(errand, tools.places, hands)
+        .Stremio(errand) => do_stremio(errand, tools.places)
         .TogetherOpen { hash, on, meet } => {
             let open = (try e.together(hash, on)) is .Ok(now) && now
             if !on { return .None }

@@ -1,5 +1,5 @@
 /// Bloodstream: find a film or a show, press Play, and watch it while it downloads.
 Workspace {
-    members: ["core", "media", "sound", "sources", "sources/mac", "sources/linux", "sources/line", "renewal", "engine", "engine/host", "relay", "player", "window", "wishes", "wishes/linux", "app", "program", "tools", "tools/skips", "tools/stream", "tools/television", "tools/renewal", "icon", "words"]
+    members: ["core", "media", "sound", "sources", "sources/mac", "sources/linux", "sources/line", "stremio", "safe", "renewal", "engine", "engine/host", "relay", "player", "window", "wishes", "wishes/linux", "app", "program", "tools", "tools/skips", "tools/stream", "tools/television", "tools/renewal", "icon", "words"]
     toolchain: "0.0.25"
 }

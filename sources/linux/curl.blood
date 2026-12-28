@@ -36,6 +36,7 @@ priv const WRITE_TO: i32 = 10_001
 priv const URL: i32 = 10_002
 priv const WHO: i32 = 10_018
 priv const HEADERS: i32 = 10_023
+priv const SAYS: i32 = 10_165
 priv const PACKED: i32 = 10_102
 priv const SPEAKS: i32 = 10_318
 priv const SPEAKS_ELSEWHERE: i32 = 10_319
@@ -86,9 +87,11 @@ pub layer Web.Curl: bloodstream.sources.Web needs { Curl, std.sys.Clock } {
     let idle: std.sync.Shared<std.sync.Mutex<Vec<Line>>> = std.sync.Shared.new_mutex([])
     let closing: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
 
-    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { answer(idle, closing, url, Limits { most, whole: WHOLE })? }
+    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { answer(idle, closing, Ask { url: url.clone() }, Limits { most, whole: WHOLE })? }
 
-    fn load(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { answer(idle, closing, url, Limits { most, whole: LARGE })? }
+    fn load(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { answer(idle, closing, Ask { url: url.clone() }, Limits { most, whole: LARGE })? }
+
+    fn post(url: str, body: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { answer(idle, closing, Ask { url: url.clone(), body: body.clone() }, Limits { most, whole: LARGE })? }
 
     fn stop() {
         closing.with { c => c.store(true, .Release) }
@@ -96,19 +99,22 @@ pub layer Web.Curl: bloodstream.sources.Web needs { Curl, std.sys.Clock } {
     }
 }
 
+/// What is at `url`, or what it answers to `body`.
+priv struct Ask { url: str, body: str = "" }
+
 /// So many bytes an answer may have, and so many seconds it may take in all.
 @derive(Copy)
 priv struct Limits { most: u64, whole: i64 }
 
-/// What is at `url`, over a line that is idle, or a new one.
-priv fn answer(idle: std.sync.Shared<std.sync.Mutex<Vec<Line>>>, closing: std.sync.Shared<std.sync.Atomic<bool>>, url: str, limits: Limits) -> Vec<u8> needs { Curl, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+/// What was asked for, over a line that is idle, or a new one.
+priv fn answer(idle: std.sync.Shared<std.sync.Mutex<Vec<Line>>>, closing: std.sync.Shared<std.sync.Atomic<bool>>, ask: Ask, limits: Limits) -> Vec<u8> needs { Curl, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     // Never a file, and nothing that others on the way could read or change.
-    if !url.starts_with("https://") { fail .Strange }
+    if !ask.url.starts_with("https://") { fail .Strange }
     if closing.with({ c => c.load(.Acquire) }) { fail .Offline }
     let waiting = std.sync.Shared.with_mutex(idle, { mut all => (try all.pop()).ok() })
     let ready: Option<Line> = match waiting { .Some(l) => .Some(l), .None => Line.open() }
     let .Some(line) = ready else { fail .Offline }
-    let got: Result<Vec<u8>, bloodstream.sources.Trouble> = try fetch(line, url, limits, closing)
+    let got: Result<Vec<u8>, bloodstream.sources.Trouble> = try fetch(line, ask, limits, closing)
     let kept = std.sync.Shared.with_mutex(idle, { mut all => if all.len() < MOST_IDLE { all.push(line); true } else { false } })
     if !kept { line.close() }
     got?
@@ -119,10 +125,12 @@ priv fn trouble_of(error: i32) -> bloodstream.sources.Trouble {
 }
 
 /// Everything a request says, and it says nothing of who asks. libcurl sends no cookies unless it is told to.
-priv fn prepare(easy: u64, url: str, limits: Limits) -> u64 needs { Curl } fails { std.Malformed } {
+priv fn prepare(easy: u64, ask: Ask, limits: Limits) -> u64 needs { Curl } fails { std.Malformed } {
     Curl.reset(easy)
     provide { std.mem.Arena } {
-        let _ = Curl.set_text(easy, URL, std.ffi.CStr.from_str(url)?)
+        let _ = Curl.set_text(easy, URL, std.ffi.CStr.from_str(ask.url)?)
+        // libcurl keeps a copy of it, and sends it as a POST.
+        if !ask.body.is_empty() { let _ = Curl.set_text(easy, SAYS, std.ffi.CStr.from_str(ask.body)?) }
         let _ = Curl.set_text(easy, WHO, c"Mozilla/5.0")
         // Whatever this libcurl can unpack.
         let _ = Curl.set_text(easy, PACKED, c"")
@@ -133,12 +141,13 @@ priv fn prepare(easy: u64, url: str, limits: Limits) -> u64 needs { Curl } fails
     let numbers: [(i32, i64); 8] = [(GO_ALONG, 1), (MOST_MOVES, 10), (NO_SIGNAL, 1), (TO_CONNECT, SILENCE), (SLOW_BYTES, 1), (SLOW_SECONDS, SILENCE), (IN_ALL, limits.whole), (LARGEST, limits.most.to_i64())]
     for (what, to) in numbers { let _ = Curl.set(easy, what, to) }
     let headers = Curl.line(0, c"Accept-Language: en")
+    if !ask.body.is_empty() { headers = Curl.line(headers, c"Content-Type: application/json") }
     let _ = Curl.set(easy, HEADERS, headers.to_i64())
     headers
 }
 
-priv fn fetch(line: Line, url: str, limits: Limits, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Curl, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    let headers = prepare(line.easy, url, limits) catch { std.Malformed { .. } => fail .Strange }
+priv fn fetch(line: Line, ask: Ask, limits: Limits, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Curl, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let headers = prepare(line.easy, ask, limits) catch { std.Malformed { .. } => fail .Strange }
     defer Curl.drop_lines(headers)
     // libcurl writes into a file, and this one is memory that grows.
     let (at, len): ([u64; 1], [u64; 1]) = ([0], [0])

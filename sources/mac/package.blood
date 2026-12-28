@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "NSMutableData", "NSMutableURLRequest", "NSURLSession", "NSURLSessionConfiguration", "URL", "absoluteString", "appendData:"
-            "bloodstream_web_*", "cancel", "code", "countOfBytesReceived", "dataTaskWithRequest:", "dispatch_semaphore_create"
+            "bloodstream_web_*", "cancel", "code", "countOfBytesReceived", "dataTaskWithRequest:", "dataUsingEncoding:", "setHTTPBody:", "setHTTPMethod:", "dispatch_semaphore_create"
             "dispatch_semaphore_signal", "dispatch_semaphore_wait", "ephemeralSessionConfiguration", "invalidateAndCancel", "requestWithURL:"
             "response", "resume", "suspend", "setLength:", "setValue:forHTTPHeaderField:", "sessionWithConfiguration:", "setDelegate:", "setHTTPAdditionalHeaders:", "setHTTPCookieAcceptPolicy:"
             "setHTTPShouldSetCookies:", "setTimeoutIntervalForRequest:", "setTimeoutIntervalForResource:", "setURLCache:", "statusCode", "valueForHTTPHeaderField:"

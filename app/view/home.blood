@@ -84,7 +84,7 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
             v.spacer("below", .Fill, .Fixed { pt: 6.0 })
             match going {
                 .Some(g) => v.row("going", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                    if !g.watch.finished { progress(mut v, "done", 160.0, g.watch.position / std.num.max(g.watch.length, 1.0), (ink.bright, ink.faint.with_alpha(0.5))) }
+                    if !g.watch.finished { progress(mut v, "done", 160.0, g.watch.part(), (ink.bright, ink.faint.with_alpha(0.5))) }
                     line(mut v, "words", going_words(g, a.today), (BODY, ink.soft), width - 172.0)
                 }
                 .None => line(mut v, "about", about(t), (BODY, ink.soft), width)
@@ -214,7 +214,7 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: Onward) {
     let (ink, w) = (a.ink(), a.poster_width())
     let w8 = g.watch.clone()
     let press = g.press()
-    let done = if g.is_new() { 0.0 } else if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
+    let done = if g.is_new() { 0.0 } else { w8.part() }
     let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(move press)
@@ -244,7 +244,7 @@ priv fn drop_button(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     }
 }
 
-/// "48 min left", "S1 E2 · 13 min left", "Next after S1 E2", "New episode · S1 E3", or "S1 E3 on Friday".
+/// "48 min left", "S1 E2 · 13 min left", "Next is S1 E3", "Next after S1 E2", "New episode · S1 E3", or "S1 E3 on Friday".
 priv fn going_words(g: Onward, today: str) -> str {
     let w = g.watch
     if w.finished {
@@ -252,6 +252,8 @@ priv fn going_words(g: Onward, today: str) -> str {
         if !g.plays() { let day = coming_words(s.released, today); return if day.starts_with("on ") || day == "tomorrow" { "${s.short()} $day" } else { "${s.short()}  ·  $day" } }
         return if g.is_new() { "New episode  ·  ${s.short()}" } else { "Next is ${s.short()}" }
     }
+    // Another app says that somebody is in it, and not how long it is.
+    if w.length <= 0.0 { return if w.label.is_empty() { "Not finished" } else if w.position > 0.0 { w.label.clone() } else { "Next is ${w.label}" } }
     let left = left_words(w.length - w.position)
     if w.label.is_empty() { left } else { "${w.label}  ·  $left" }
 }

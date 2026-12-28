@@ -5,7 +5,7 @@ namespace bloodstream
 /// Everything that Bloodstream asks of the computer. The program provides it. What only a Mac has is asked for only there: what begins
 /// with `std.os.target() is .MacOs` is not in the program for Linux at all.
 pub bundle Computer = {
-    std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, bloodstream.relay.Pages, MainLoop,
+    std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, bloodstream.safe.Safe, bloodstream.relay.Pages, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks, bloodstream.sound.Codecs
 }
@@ -129,6 +129,7 @@ priv fn begin_app(places: Places) -> App needs { std.sys.Fs, std.sys.Clock, std.
     if settings_aside { a.tell("Your settings could not be read, so Bloodstream starts as it did the first time.") }
     a.begin()
     a.begin_renewal(places)
+    a.begin_stremio(places)
     a
 }
 
@@ -246,6 +247,7 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, desktop: i32,
     }
     if a.keeping_wakes() is .Some(at) { sh.at("keeping", host_time(a, at), .Second) }
     if a.renewal_wakes() is .Some(at) { sh.at("renewal", host_time(a, at), .Woke) }
+    if a.stremio_wakes() is .Some(at) { sh.at("stremio", host_time(a, at), .Woke) }
     if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
     if look_at is .Some(at) { sh.at("rehearsal", host_time(a, at), .Woke) }
 }
@@ -261,6 +263,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     let changed = false
     if follow_pick(mut a, mut r) { changed = true }
     a.tend_renewal()
+    a.tend_stremio()
     if tend_wishes(mut a, mut screen) { changed = true }
     if tend_float(mut a, r, mut screen) { changed = true }
     a.tend_surround(relay.surround_taken())

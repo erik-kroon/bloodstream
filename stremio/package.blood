@@ -1,0 +1,10 @@
+/// An account at Stremio: signing in to it in the browser, and what is in its library. What the server says is only read here, and all of it is
+/// kept as it came, since there is more in it than Bloodstream knows. What becomes of the library here is in `core/account.blood`.
+Package {
+    name: "bloodstream.stremio"
+    caps: [.Clock, .Fs]
+    deps: [
+        Dep { name: "bloodstream.core" }
+        Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }
+    ]
+}

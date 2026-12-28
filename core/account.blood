@@ -1,0 +1,80 @@
+/// What an account at another app knows of somebody's titles, and what becomes of the library here with it. The first time it takes the
+/// place of all that is here. After that only what changed there changes here.
+namespace bloodstream.core
+
+/// What the account says of one title.
+@derive(Eq)
+pub struct Report {
+    pub title: Title
+    pub saved: bool = false
+    pub saved_at: i64 = 0
+    /// Where somebody is in it, if they are in the middle of it.
+    pub going: Option<Watch> = .None
+    /// When any of that was last changed there, in seconds since 1970.
+    pub at: i64 = 0
+}
+
+/// Whether there is anything in it to show. An account keeps what was removed as well, and says that it was.
+pub fn Report.is_empty(r: Report) -> bool { !r.saved && r.going is .None }
+
+/// What can be believed of a report, or nothing when it names no title. `now` is the time in seconds: nothing was done after it.
+pub fn Report.checked(move r: Report, now: i64) -> Option<Report> {
+    if r.title.id.is_empty() || !is_short([r.title.id.clone(), r.title.name.clone(), r.title.poster.clone()]) { return .None }
+    r.saved_at = std.num.clamp(r.saved_at, 0, now)
+    r.at = std.num.clamp(r.at, 0, now)
+    if r.going is .Some(w) {
+        r.going = if w.video.is_empty() || !is_short([w.video.clone()]) { .None } else { .Some(Watch { position: seconds_of(w.position, 1e6), length: seconds_of(w.length, 1e6), at: std.num.clamp(w.at, 0, now), ..w.clone() }) }
+    }
+    .Some(r)
+}
+
+/// The library becomes what the account has, and nothing else that was here stays in it. What is kept for a trip does, since its films are
+/// on this disk, and so does how fast the line is.
+pub fn Library.replace_with(mut l: Library, all: [Report]) {
+    l.entries = []
+    let known: Set<str> = Set.new()
+    for r in all { if !r.is_empty() && known.insert(r.title.id.clone()) { l.entries.push(r.entry()) } }
+}
+
+priv fn Report.entry(r: Report) -> Entry {
+    Entry { title: r.title.clone(), saved: r.saved, saved_at: if r.saved { r.saved_at } else { 0 }, watches: match r.going { .Some(w) => [w.clone()], .None => [] } }
+}
+
+/// Changes what the account says has changed. What was watched here later than that keeps its place, and what was seen stays seen.
+pub fn Library.follow_account(mut l: Library, changed: [Report]) {
+    for r in changed {
+        let .Some(i) = l.entry(r.title.id) else {
+            if !r.is_empty() { l.entries.push(r.entry()) }
+            continue
+        }
+        l.entries[i].follow_account(r)
+    }
+    l.sweep()
+}
+
+priv fn Entry.follow_account(mut e: Entry, r: Report) {
+    if e.title.name.is_empty() { e.title = r.title.clone() }
+    if r.saved && !e.saved { e.saved_at = r.saved_at }
+    if !r.saved { e.saved_at = 0 }
+    e.saved = r.saved
+    let .Some(theirs) = r.going else {
+        // Taken out of Continue Watching there, unless somebody went on with it here since.
+        if !e.watches.any({ w => w.at > r.at }) { e.given_up = true }
+        return
+    }
+    if e.watches.any({ w => w.at > theirs.at }) { return }
+    e.given_up = false
+    let .Some(k) = e.watches.find_index({ w => w.video == theirs.video }) else { e.watches.push(theirs.clone()); return }
+    // Which source it plays from is only known here.
+    let mine = e.watches[k].clone()
+    e.watches[k] = Watch { source: mine.source, shift: mine.shift, label: if theirs.label.is_empty() { mine.label } else { theirs.label.clone() }, ..theirs.clone() }
+}
+
+/// "S1 E2" for "tt0052520:1:2", or nothing for what is no episode.
+pub fn episode_label(video: str) -> str {
+    let parts = video.split(":")
+    if parts.len() < 3 { return "" }
+    let season: Option<u64> = try std.num.parse_u64(parts[parts.len() - 2])
+    let number: Option<u64> = try std.num.parse_u64(parts[parts.len() - 1])
+    match (season, number) { (.Some(s), .Some(n)) => if s < 100_000 && n < 100_000 { episode_words(s.to_u32(), n.to_u32()) } else { "" }, _ => "" }
+}

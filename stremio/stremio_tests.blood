@@ -1,0 +1,114 @@
+/// A Stremio that is not there: signing in, what its library becomes here, and answers that are broken.
+namespace bloodstream.stremio
+
+priv const NOW: i64 = 1_798_000_000
+
+/// A film as Stremio writes it. `more` is what differs.
+priv fn film(id: str, more: str, state: str) -> str {
+    "{\"_id\":\"$id\",\"name\":\"Film $id\",\"type\":\"movie\",\"poster\":\"https://img.example/$id.jpg\",\"posterShape\":\"poster\",$more\"_ctime\":\"2025-01-02T00:00:00.000Z\",\"_mtime\":\"2025-06-01T10:00:00.500Z\",\"state\":{\"timeWatched\":5,\"flaggedWatched\":0,$state\"watched\":\"x:1:eJw\"},\"behaviorHints\":{\"anything\":[1,2]}}"
+}
+
+priv fn answer(items: [str]) -> Vec<u8> { std.bytes.of_str("{\"result\":[${std.text.join(items.to_vec(), ",")}]}") }
+
+/// Says `body` to everything that is sent, but only when that is as it has to be, and `page` to everything that is only asked.
+priv layer Web.Stremio(move page: str, move body: Vec<u8>, move wants: str): bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { std.bytes.of_str(page) }
+    fn post(url: str, sent: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        if "$url $sent" != wants { fail .Refused(400) }
+        body.clone()
+    }
+    fn stop() {}
+}
+priv layer Web.Gone(why: bloodstream.sources.Trouble): bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fail why }
+    fn stop() {}
+}
+
+priv fn only(items: [str]) -> Option<bloodstream.core.Report> {
+    let all = reports((try read_items(answer(items))).ok() ?? [], NOW)
+    if all.len() == 1 { .Some(all[0].clone()) } else { .None }
+}
+
+test "what is saved is saved, and what somebody is in the middle of goes on at its place" {
+    let r = only([film("tt1", "\"removed\":false,\"temp\":false,", "\"timeOffset\":1200000,\"duration\":6000000,\"lastWatched\":\"2025-05-01T00:00:00Z\",\"video_id\":\"tt1\",")])
+    assert r is .Some(x) && x.saved && x.title.name == "Film tt1" && x.title.poster == "https://img.example/tt1.jpg" && x.saved_at == 1_735_776_000 && x.at == 1_748_772_000
+    assert r is .Some(x) && x.going is .Some(w) && w.video == "tt1" && w.position == 1200.0 && w.length == 6000.0 && w.at == 1_746_057_600
+}
+
+test "what was removed is neither saved nor gone on with, unless it is there for only that" {
+    let place = "\"timeOffset\":1200000,\"duration\":6000000,"
+    assert only([film("tt1", "\"removed\":true,\"temp\":false,", place)]) is .Some(x) && x.is_empty()
+    assert only([film("tt1", "\"removed\":true,\"temp\":true,", place)]) is .Some(x) && !x.saved && x.going is .Some(w) && w.position == 1200.0
+    assert only([film("tt1", "\"removed\":true,\"temp\":true,", "\"timeOffset\":0,\"duration\":6000000,")]) is .Some(x) && x.is_empty()
+}
+
+test "an episode that is up next has no place and no length yet, and its numbers for a name" {
+    let show = film("tt2", "\"removed\":false,\"temp\":false,", "\"timeOffset\":1,\"duration\":3000000,\"video_id\":\"tt2:1:3\",").replace("\"movie\"", "\"series\"")
+    assert only([show]) is .Some(x) && x.title.kind == .Series && x.going is .Some(w) && w.video == "tt2:1:3" && w.label == "S1 E3" && w.begun && w.position == 0.0 && w.length == 0.0
+}
+
+test "a channel has no place to go on at, and what Bloodstream has no page for is left out" {
+    let place = "\"removed\":false,\"temp\":false,"
+    assert only([film("c", place, "\"timeOffset\":9000,").replace("\"movie\"", "\"tv\"")]) is .Some(x) && x.saved && x.going is .None
+    assert only([film("o", place, "\"timeOffset\":9000,").replace("\"movie\"", "\"other\"")]) is .None
+}
+
+test "all of a title is kept as it came, also what nobody here knows" {
+    let one = film("tt1", "\"removed\":false,\"temp\":false,", "\"timeOffset\":7,")
+    let items = read_items(answer([one.clone()]))?
+    assert items.len() == 1 && items[0].raw == one && items[0].changed == 1_748_772_000_500
+}
+
+test "an answer that breaks off anywhere is no library, and neither is nonsense" {
+    let good = answer([film("tt1", "\"removed\":false,\"temp\":false,", ""), film("tt2", "\"removed\":false,\"temp\":false,", "")])
+    assert (try read_items(good)) is .Ok(all) && all.len() == 2
+    // All but the last brace, after which the list is whole.
+    for n in 0..good.len() - 1 { assert (try read_items(good[..n])) is .Err(why) && why == .Damaged }
+    for text in ["null", "{\"result\":{}}", "{\"result\":null}", "{\"result\":[1,2]}", "{\"result\":[{\"_id\":7}]}", "{\"result\":[{\"_id\":\"a\"}]}", "<html>", "\u{0}"] { assert (try read_items(std.bytes.of_str(text))) == .Err(.Damaged) }
+    // One bad byte anywhere ends no program.
+    for n in 0..good.len() {
+        let bad = good.clone()
+        bad[n] = 255
+        let _ = reports((try read_items(bad)).ok() ?? [], NOW)
+        assert bad.len() == good.len()
+    }
+}
+
+test "one title that cannot be read does not take the others with it, and a number that no film has counts for nothing" {
+    let all = read_items(answer(["{\"name\":\"nobody\"}", film("tt1", "\"removed\":false,\"temp\":false,", "\"timeOffset\":1e300,\"duration\":-4,")]))?
+    assert all.len() == 1 && all[0].report(NOW) is .Some(r) && r.saved && r.going is .None
+    assert read_items(answer([]))?.is_empty()
+}
+
+test "somebody signs in on Stremio's own page, and the key comes once they did" {
+    provide { Web.Stremio("{\"result\":{\"success\":true,\"code\":\"VUM6\",\"link\":\"https://link.stremio.com/VUM6\",\"qrcode\":\"x\"}}", [], "") } {
+        assert begin_link()? == Link { code: "VUM6", page: "https://link.stremio.com/VUM6" }
+    }
+    provide { Web.Stremio("{\"error\":{\"code\":101,\"message\":\"Invalid or expired token\"}}", [], "") } { assert read_link("VUM6")? is .None }
+    provide { Web.Stremio("{\"result\":{\"success\":true,\"authKey\":\"KEY\"}}", [], "") } { assert read_link("VUM6")? == .Some("KEY") }
+}
+
+test "no other page is opened, whatever the answer says" {
+    for (code, page) in [("VUM6", "https://link.stremio.com.evil.example/"), ("VUM6", "file:///etc/passwd"), ("VUM6", "http://link.stremio.com/VUM6"), ("a&b", "https://link.stremio.com/a"), ("", "https://link.stremio.com/a"), ("VUM6", "https://link.stremio.com/a b")] {
+        provide { Web.Stremio("{\"result\":{\"code\":\"$code\",\"link\":\"$page\"}}", [], "") } { assert (try begin_link()) == .Err(.Damaged) }
+    }
+}
+
+test "the whole library is asked for once, and after that only what changed" {
+    let ask = "https://api.strem.io/api/datastoreGet {\"authKey\":\"K\\\"EY\",\"collection\":\"libraryItem\",\"ids\":[],\"all\":true}"
+    provide { Web.Stremio("", answer([film("tt1", "\"removed\":false,\"temp\":false,", "")]), ask) } { assert fetch_library("K\"EY")?.len() == 1 }
+    let stock = Stock { items: [Item { id: "a", changed: 5_000 }, Item { id: "b", changed: 5_000 }] }
+    assert stock.behind([("a", 5_900), ("b", 6_000), ("c", 1)]) == ["b", "c"]
+    // Nothing changed, so nothing else is asked for: this server would refuse it.
+    let meta = "https://api.strem.io/api/datastoreMeta {\"authKey\":\"KEY\",\"collection\":\"libraryItem\"}"
+    provide { Web.Stremio("", b"{\"result\":[[\"a\",5000],[\"b\",4000]]}", meta) } { assert fetch_changes("KEY", stock)?.is_empty() }
+    stock.take([Item { id: "b", changed: 9_000 }, Item { id: "c", changed: 1 }])
+    assert stock.items.len() == 3 && stock.items[1].changed == 9_000
+}
+
+test "a key that Stremio does not know any more is told from a server that nobody reaches" {
+    let ask = "https://api.strem.io/api/datastoreGet {\"authKey\":\"KEY\",\"collection\":\"libraryItem\",\"ids\":[],\"all\":true}"
+    provide { Web.Stremio("", b"{\"error\":{\"code\":1,\"message\":\"Session does not exist\"}}", ask.clone()) } { assert (try fetch_library("KEY")) == .Err(.SignedOut) }
+    provide { Web.Stremio("", b"{\"error\":{\"code\":7,\"message\":\"busy\"}}", ask) } { assert (try fetch_library("KEY")) == .Err(.Away) }
+    provide { Web.Gone(.Offline) } { assert (try fetch_library("KEY")) == .Err(.Away) && (try begin_link()) == .Err(.Away) && (try read_link("A")) == .Err(.Away) }
+}

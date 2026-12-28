@@ -5,6 +5,8 @@ Package {
         Dep { name: "bloodstream.core" }
         Dep { name: "bloodstream.media" }
         Dep { name: "bloodstream.sources", caps: [.Clock, .Fs] }
+        Dep { name: "bloodstream.stremio", caps: [.Clock, .Fs] }
+        Dep { name: "bloodstream.safe", caps: [.Fs], allow_ffi: true }
         Dep { name: "bloodstream.sources.line", caps: [.Clock, .Fs, .Net] }
         Dep { name: "bloodstream.renewal", caps: [.Clock, .Fs, .Process], allow_ffi: true }
         Dep { name: "bloodstream.engine", caps: [.Net], allow_ffi: true }

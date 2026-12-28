@@ -9,7 +9,7 @@ pub struct Following {
     priv held: Vec<bloodstream.core.Airing> = []
     /// The show that is asked about now, and until when nothing more is asked.
     priv asking: str = ""
-    priv rest: u64 = 0
+    rest: u64 = 0
 }
 
 /// What `Following` keeps on the disk, so that Home knows it from the first moment, also without a network.

@@ -45,6 +45,7 @@ pub fn sample(name: str) -> Option<App> {
         "library" => a.page = .Section(.Library)
         "kept" => { a.sample_kept(); a.page = .Section(.Library) }
         "settings-kept" => { a.sample_kept(); a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("room").child("rows").child("forget").child("row").child("ask"); a.settle = false }
+        "settings-stremio" | "settings-stremio-sure" | "settings-stremio-waiting" | "settings-stremio-empty" | "settings-stremio-in" | "settings-stremio-failed" => a.stremio_sample(name)
         "settings-carry" => { a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("carry").child("rows").child("bring").child("do"); a.settle = false }
         "film-kept" | "film-unkeep" => { a.sample_kept(); a.open_sample(film); if name == "film-unkeep" { a.sure = .Unkeep(0) } }
         "show-kept" => { a.sample_kept(); a.open_sample(show); a.sure = .Unkeep(1); a.want = page_id().child("title").child("scroll").child("body").child("episodes").child("list").index(2).child("line").child("words").child("unkeep").child("no"); a.settle = false }
@@ -221,6 +222,16 @@ priv fn App.renewal_sample(mut a: App, film: bloodstream.core.Title, name: str) 
         a.want = page_id().child("settings").child("page").child("version").child("rows").child("looks").child("on").child("action")
         a.settle = false
     }
+}
+
+/// The account at Stremio: signed out, about to sign in, waiting for the browser, with nothing in it, signed in, and after it did not work.
+priv fn App.stremio_sample(mut a: App, name: str) {
+    a.page = .Section(.Settings)
+    a.want = page_id().child("settings").child("page").child("carry").child("rows").child("save").child("do")
+    a.settle = false
+    if name.ends_with("-sure") { a.sure = .SignIn }
+    if name.ends_with("-failed") { a.stremio.said = stremio_trouble(.Away) }
+    a.stremio.step = if name.ends_with("-waiting") { .Waiting } else if name.ends_with("-empty") { .Empty } else if name.ends_with("-in") { .In } else { .Out }
 }
 
 /// The parts of a film, and of an episode as such files have them.

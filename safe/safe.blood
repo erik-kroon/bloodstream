@@ -1,0 +1,10 @@
+/// One secret, which is read, kept and forgotten. macOS may ask the person whether Bloodstream may have it, so only a worker waits for it.
+namespace bloodstream.safe
+
+pub shareable service Safe {
+    /// The secret, or nothing when there is none, or when nobody may have it.
+    fn read() -> Option<str>
+    /// Keeps `secret` in the place of the one before. Whether that worked.
+    fn keep(secret: str) -> bool
+    fn forget()
+}

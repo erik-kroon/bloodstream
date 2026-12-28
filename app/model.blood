@@ -77,7 +77,7 @@ pub fn Lines.count(l: Lines) -> u64 { l.to.saturating_sub(l.from) }
 
 /// What deletes something and was pressed once. It asks in place, and the next press answers.
 @derive(Copy, Eq, Show)
-pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64), Unkeep(u64) }
+pub enum Sure { Nothing, EmptyFolder, ForgetHistory, RemoveAddon(u64), Unkeep(u64), SignIn }
 
 @derive(Eq)
 pub enum Stage {
@@ -334,6 +334,8 @@ pub struct App {
     /// When somebody last pressed something.
     pub touched: u64 = 0
     pub renewal: Renewal = Renewal {}
+    /// Somebody's account at Stremio: see `stremio.blood`.
+    pub stremio: Stremio = Stremio {}
     /// The televisions that did not play the own sound of a film, and get stereo since: see `surround.blood`.
     pub plain: Vec<str> = []
     pub engine_up: bool = false

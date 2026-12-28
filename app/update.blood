@@ -108,6 +108,7 @@ pub enum Msg {
     /// To the newer version, or to its page: see `renewal.blood`.
     Renew
     LookForNew
+    Stremio(StremioWish)
     // The keys: see `pick.blood`
     Step(Way)
     Press
@@ -238,6 +239,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films are being removed.") }
         .Renew => a.renew()
         .LookForNew => a.look_for_new()
+        .Stremio(w) => a.wish_stremio(w)
         .Sure(s) => a.sure = s
         .Shelve(s) => a.shelf = s
         .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
@@ -406,9 +408,6 @@ priv fn App.set_desk(mut a: App, t: bloodstream.core.Title) {
     // So that Play has its sources at once.
     if !(t.kind is .Series) { a.ask_desk(t.id) }
 }
-
-/// The add-on that knows most about a title: the first with lists, since all others only borrow its names.
-pub fn App.home_of(a: App, t: bloodstream.core.Title) -> str { if !t.from.is_empty() { return t.from.clone() }; let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
 
 priv fn App.ask_desk(mut a: App, video: str) {
     let t = a.desk[0].title.clone()
@@ -580,6 +579,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Copy(read) => a.take_copy(read)
         .KeptWords { video, hash, language } => a.take_kept_words(video, hash, language)
         .Renewal(d) => a.take_renewal(d)
+        .Stremio(d) => a.take_stremio(d)
         .Marks { show, marks } => a.take_marks(show, marks)
         .Trouble(why) => a.tell(why)
     }
