@@ -55,6 +55,9 @@ pub fn Track.is_known(t: Track) -> bool {
         || t.codec == "A_AC3" || t.codec == "A_EAC3" || t.codec == "A_OPUS" || t.codec == "A_FLAC" || t.codec == "A_MPEG/L3")
 }
 
+/// Whether the file says beside a picture in H.265 how to decode it. Some leave that to the frames, where macOS does not look for it.
+pub fn Track.says_how(t: Track) -> bool { t.codec != "V_MPEGH/ISO/HEVC" || t.setup.len() > 23 && t.setup[22] > 0 }
+
 /// What macOS's decoder has to know of the sound `t` before its first frame, as it wants that written. Empty when the frames say it all.
 pub fn Track.decoder_setup(t: Track) -> Vec<u8> {
     // The block that says how the sound is made, without its head.

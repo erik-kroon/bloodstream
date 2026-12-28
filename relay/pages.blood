@@ -1,0 +1,145 @@
+/// A film at an address on the web, read a piece at a time, for one that has to be repacked before the player takes it. What the engine is
+/// for a torrent, this is for an address: it hands over the bytes from one place to another.
+///
+/// An add-on often sends one on to a server of its service, at an address that is good for some hours. That is remembered, so that not
+/// every piece asks the add-on again, and forgotten as soon as it says no. A server has to be able to begin anywhere in a file.
+namespace bloodstream.relay
+
+/// Why a question to an address brought nothing, or not all.
+@derive(Copy, Eq, Show)
+pub enum Hitch {
+    /// No answer, or it ended too early.
+    Late
+    /// The server said no. An address that was good for some hours says so when they are over.
+    Refused
+    /// It cannot be read in pieces, or it is another file by now.
+    Strange
+}
+
+pub shareable service Pages {
+    /// From now on `key` is what is at `url`. `extra` is what is said there besides, as names and values.
+    fn know(key: str, url: str, extra: [(str, str)])
+    /// How large it is, or 0 before the first bytes came.
+    fn size(key: str) -> u64
+    /// The bytes from one place to another, if they came before and are still here.
+    fn held(key: str, span: (u64, u64)) -> Option<Vec<u8>>
+    /// Keeps `bytes`, which begin at `from`, for whoever asks for them again.
+    fn hold(key: str, from: u64, bytes: [u8])
+    /// Asks for the bytes in `span`, and says by which number the answer is known.
+    fn begin(key: str, span: (u64, u64)) -> u64 fails { Hitch }
+    /// What came since the last time, which can be nothing, after a short wait. None at the end.
+    fn more(line: u64) -> Option<Vec<u8>> fails { Hitch }
+    /// Once for each `begin`.
+    fn hang_up(line: u64)
+    /// Asks at the address itself the next time, and not where it led to. Whether it had led anywhere.
+    fn go_back(key: str) -> bool
+}
+
+/// A short question brings this much, since the next one is nearly always for what lies behind it, and each takes a way there and back.
+priv const AT_LEAST: u64 = 512 * 1024
+/// A server that says nothing for so long is asked again, and so often in a row when nothing comes.
+priv const SILENT_NS: u64 = 12_000_000_000
+priv const TRIES: u64 = 4
+
+/// What a page is called: like a torrent, by letters and digits only, and it does not tell the address, which can have a password in it.
+pub fn page_key(url: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("web")
+    let all = std.hash.blake3(std.bytes.of_str(url))
+    for i in 0..16u64 { out.push_hex(all[i].to_u64(), 2, .Lower) }
+    out.to_str() ?? "web"
+}
+
+fn is_page(key: str) -> bool { key.starts_with("web") }
+
+/// For a program that plays only torrents.
+pub layer Pages.None: Pages {
+    fn know(_key: str, _url: str, _extra: [(str, str)]) {}
+    fn size(_key: str) -> u64 { 0 }
+    fn held(_key: str, _span: (u64, u64)) -> Option<Vec<u8>> { .None }
+    fn hold(_key: str, _from: u64, _bytes: [u8]) {}
+    fn begin(_key: str, _span: (u64, u64)) -> u64 fails { Hitch } { fail .Late }
+    fn more(_line: u64) -> Option<Vec<u8>> fails { Hitch } { .None }
+    fn hang_up(_line: u64) {}
+    fn go_back(_key: str) -> bool { false }
+}
+
+/// The bytes in `span` of the page `key`, fewer only at its end. When the server hangs up or falls silent, the rest is asked for once more,
+/// and at the address itself, which may lead to another server by now. It gives up when `keep` says no.
+fn read_page(key: str, span: (u64, u64), keep: () -> bool) -> Vec<u8> needs { Pages } fails { Trouble } {
+    if span.1 <= span.0 { return [] }
+    if Pages.held(key, span) is .Some(bytes) { return bytes }
+    let out: Vec<u8> = []
+    let tries: u64 = 0
+    loop {
+        let size = Pages.size(key)
+        let end = std.num.max(span.1, span.0.saturating_add(AT_LEAST))
+        if size > 0 { end = std.num.min(end, size) }
+        let at = span.0 + out.len()
+        if at >= end { break }
+        if !keep() { fail .Away }
+        let went: Result<(), Hitch> = try pour(key, (at, end), mut out, keep)
+        if went is .Err(.Strange) { fail .Away }
+        // Something came, so it is worth another try from there.
+        if span.0 + out.len() > at { tries = 0; if went is .Ok(_) { continue } }
+        tries += 1
+        let led = Pages.go_back(key)
+        if tries >= TRIES || (went is .Err(.Refused) && !led) { fail .Away }
+    }
+    Pages.hold(key, span.0, out)
+    out.truncate(std.num.min(out.len(), span.1 - span.0))
+    out
+}
+
+/// Asks once for the bytes in `span`, and puts what comes behind `out`.
+priv fn pour(key: str, span: (u64, u64), mut out: Vec<u8>, keep: () -> bool) needs { Pages } fails { Hitch } {
+    let want = out.len() + (span.1 - span.0)
+    let line = Pages.begin(key, span)?
+    defer Pages.hang_up(line)
+    let since = std.perf.now_ns()
+    while out.len() < want {
+        if !keep() { fail .Late }
+        let .Some(bytes) = Pages.more(line)? else { return }
+        if bytes.is_empty() {
+            if std.perf.now_ns() - since > SILENT_NS { fail .Late }
+            continue
+        }
+        since = std.perf.now_ns()
+        // A server that sends more than was asked for says too much.
+        out.push_bytes(bytes.view_of()[..std.num.min(bytes.len(), want - out.len())])
+    }
+}
+
+/// How long it may take to see what kind of file is at an address: some add-ons need several seconds to say where it leads. After that the
+/// player tries it by itself.
+priv const GLIMPSE_NS: u64 = 20_000_000_000
+
+/// A film is no smaller than this part of what the add-on said. A debrid service that cannot give one sends a short clip that says so in
+/// its place, and that is not what somebody wants to watch. Only what should be a real film is measured.
+priv const SHRUNK: u64 = 20
+priv const REAL_FILM: u64 = 50_000_000
+
+/// Whether what is at an address, of `size` bytes, can be what the add-on said has `said` bytes. 0 is what nobody knows.
+fn is_stand_in(size: u64, said: u64) -> bool { size > 0 && said >= REAL_FILM && size < said / SHRUNK }
+
+/// Looks at the file at `at.0`, where `at.1` is said besides, and says how to play it when it is one that has to be repacked, as an MKV is, and an MP4 of which
+/// macOS would show no picture or play no sound.
+/// Nothing for every other, which the player reads by itself. `said` is how large the add-on says that it is, and `Away` means that something
+/// much smaller is there. `voice` is the language and the sound that were asked for.
+pub fn Relay.prepare_page(r: Relay, at: (str, [(str, str)]), said: u64, voice: (str, Option<u64>), keep: () -> bool) -> Option<Playable> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } fails { Trouble } {
+    let key = page_key(at.0)
+    Pages.know(key, at.0, at.1)
+    let until = std.perf.now_ns() + GLIMPSE_NS
+    let first: Option<Vec<u8>> = try read_page(key, (0, FIRST_LOOK), { => keep() && std.perf.now_ns() < until })
+    if !keep() { fail .Away }
+    let .Some(bytes) = first else { return .None }
+    if is_stand_in(Pages.size(key), said) { fail .Away }
+    let o = Order { hash: key.clone(), file: 0, size: Pages.size(key), language: voice.0.clone(), sound: voice.1 }
+    if is_mp4(bytes) {
+        // What it holds can be said at its end. When that does not come in time, the player tries it by itself.
+        let found: Option<Option<Vec<u8>>> = try read_moov(r.engine, o, bytes, { => keep() && std.perf.now_ns() < until })
+        if !keep() { fail .Away }
+        if match found { .Some(.Some(moov)) => plays_as_it_is(moov), _ => true } { return .None }
+    } else if !bloodstream.media.is_matroska(bytes) { return .None }
+    .Some(r.prepare_while(o, keep)?)
+}

@@ -1,0 +1,161 @@
+/// What Stremio keeps of each title, as its server writes it, and what of that Bloodstream shows.
+namespace bloodstream.stremio
+
+@derive(Copy, Eq, Show)
+pub enum Trouble {
+    /// Nobody was reached, or the server is not well.
+    Away
+    /// The server does not know the key any more. Somebody has to sign in again.
+    SignedOut
+    /// What came is no library, or not all of it is there.
+    Damaged
+}
+
+/// One title of the library there.
+@derive(Eq, std.Json)
+pub struct Item {
+    pub id: str
+    /// When it was changed last, in thousandths of a second since 1970. Stremio goes by it to know which side is newer.
+    pub changed: i64 = 0
+    /// All of it as it came.
+    pub raw: str = ""
+}
+
+/// The library there, as it was when it was last looked at.
+@derive(Eq, std.Json)
+pub struct Stock { pub version: u32 = 1, pub items: Vec<Item> = [] }
+
+/// No library has more titles.
+priv const MOST: u64 = 100_000
+/// What Stremio's server says when it does not know a key, and when nobody used a code yet.
+priv const NO_SESSION: i64 = 1
+priv const NOT_YET: i64 = 101
+
+/// What is in an answer, or why there is nothing: an error comes with a good status too, and says so inside.
+priv fn result_of(answer: [u8]) -> std.json.Cursor from { answer } fails { Trouble } {
+    let whole = std.json.Cursor.new(answer)
+    let result: Option<Option<std.json.Cursor>> = try whole.get_field("result")
+    let .Some(found) = result else { fail .Damaged }
+    if found is .Some(c) { return c }
+    match error_code(whole) { NO_SESSION => fail .SignedOut, 0 => fail .Damaged, _ => fail .Away }
+}
+
+priv fn error_code(whole: std.json.Cursor) -> i64 {
+    let error: Option<Option<std.json.Cursor>> = try whole.get_field("error")
+    if error is .Some(.Some(e)) { number(e, "code").to_i64() } else { 0 }
+}
+
+priv fn words(c: std.json.Cursor, key: str) -> str {
+    let read: Option<Option<str>> = try c.opt_str(key)
+    if read is .Some(.Some(s)) { s.clone() } else { "" }
+}
+
+priv fn number(c: std.json.Cursor, key: str) -> f64 {
+    let read: Option<Option<f64>> = try c.opt_f64(key)
+    // No time and no length there is larger, and a larger one would not fit where it goes.
+    if read is .Some(.Some(n)) && n >= 0.0 && n < 1e15 { n } else { 0.0 }
+}
+
+priv fn yes(c: std.json.Cursor, key: str) -> bool {
+    let read: Option<Option<bool>> = try c.opt_bool(key)
+    read is .Some(.Some(true))
+}
+
+/// The time at `key`, in thousandths of a second, or 0.
+priv fn time(c: std.json.Cursor, key: str) -> i64 {
+    let read: Option<std.time.Timestamp> = try std.time.parse_rfc3339(words(c, key))
+    if read is .Some(t) { std.num.max(t.ns / 1_000_000, 0) } else { 0 }
+}
+
+/// The titles in an answer. One that cannot be read is left out, as Stremio does, but when none of them can it is no library.
+pub fn read_items(answer: [u8]) -> Vec<Item> fails { Trouble } {
+    let list = result_of(answer)?
+    let out: Vec<Item> = []
+    let count: u64 = 0
+    // The whole of it is walked first: an answer that breaks off is not half a library.
+    let good: Option<[u8]> = try list.raw()
+    if good is .None || !((try list.kind()) is .Ok(.Array)) { fail .Damaged }
+    loop {
+        let next: Option<Option<std.json.Cursor>> = try list.next_elem()
+        let .Some(there) = next else { fail .Damaged }
+        let .Some(c) = there else { break }
+        count += 1
+        if count > MOST { fail .Damaged }
+        let raw: Option<[u8]> = try c.raw()
+        let .Some(bytes) = raw else { fail .Damaged }
+        let text: Option<str> = try std.text.from_utf8_slice(bytes)
+        let (id, changed) = (words(c, "_id"), time(c, "_mtime"))
+        if id.is_empty() || changed == 0 { continue }
+        if text is .Some(t) { out.push(Item { id, changed, raw: t.clone() }) }
+    }
+    if out.is_empty() && count > 0 { fail .Damaged }
+    out
+}
+
+/// Which titles there are and when each was changed last, out of an answer that is a list of pairs.
+priv fn read_changes(answer: [u8]) -> Vec<(str, i64)> fails { Trouble } {
+    let list = result_of(answer)?
+    let out: Vec<(str, i64)> = []
+    loop {
+        let next: Option<Option<std.json.Cursor>> = try list.next_elem()
+        let .Some(there) = next else { fail .Damaged }
+        let .Some(pair) = there else { return out }
+        let id: Option<str> = try { pair.index(0)?.as_str()? }
+        let changed: Option<f64> = try { pair.index(1)?.as_f64()? }
+        let (.Some(name), .Some(n)) = (id, changed) else { fail .Damaged }
+        if out.len() == MOST { fail .Damaged }
+        out.push((name, if n >= 0.0 && n < 1e15 { n.to_i64() } else { 0 }))
+    }
+}
+
+/// What Bloodstream makes of it, or nothing for what it has no place for. `now` is the time in seconds.
+pub fn Item.report(i: Item, now: i64) -> Option<bloodstream.core.Report> {
+    let c = std.json.Cursor.new(std.bytes.of_str(i.raw))
+    let .Some(kind) = bloodstream.core.Kind.from_word(words(c, "type")) else { return .None }
+    let removed = yes(c, "removed")
+    let title = bloodstream.core.Title { id: i.id.clone(), kind, name: words(c, "name"), poster: words(c, "poster") }
+    let state: Option<Option<std.json.Cursor>> = try c.get_field("state")
+    // Stremio has it under Continue Watching when somebody is past its start, and it was not removed or is there for only that.
+    let going: Option<bloodstream.core.Watch> = .None
+    if state is .Some(.Some(s)) && !kind.is_live() && (!removed || yes(c, "temp")) && number(s, "timeOffset") > 0.0 { going = .Some(watch_of(i, s)) }
+    bloodstream.core.Report { title, saved: !removed, saved_at: time(c, "_ctime") / 1000, going, at: i.changed / 1000 }.checked(now)
+}
+
+priv fn watch_of(i: Item, state: std.json.Cursor) -> bloodstream.core.Watch {
+    let named = words(state, "video_id")
+    let video = if named.is_empty() { i.id.clone() } else { named }
+    let (offset, watched) = (number(state, "timeOffset"), time(state, "lastWatched"))
+    // An offset of 1 is how Stremio writes that this episode is up next. The length is still that of the one before it then.
+    let next = offset <= 1.0
+    bloodstream.core.Watch {
+        label: bloodstream.core.episode_label(video), video
+        position: if next { 0.0 } else { offset / 1000.0 }
+        length: if next { 0.0 } else { number(state, "duration") / 1000.0 }
+        begun: true, at: (if watched > 0 { watched } else { i.changed }) / 1000
+    }
+}
+
+/// What Bloodstream makes of all of them.
+pub fn reports(items: [Item], now: i64) -> Vec<bloodstream.core.Report> {
+    let out: Vec<bloodstream.core.Report> = []
+    for i in items { if i.report(now) is .Some(r) { out.push(r.clone()) } }
+    out
+}
+
+/// Takes in what changed.
+pub fn Stock.take(mut s: Stock, move changed: Vec<Item>) {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..s.items.len() { at.insert(s.items[i].id.clone(), i) }
+    for x in move changed {
+        if at.lookup(x.id) is .Some(i) { s.items[i] = x; continue }
+        at.insert(x.id.clone(), s.items.len())
+        s.items.push(x)
+    }
+}
+
+/// The titles that the server has in a newer state, or that are not here at all. Stremio compares whole seconds.
+fn Stock.behind(s: Stock, there: [(str, i64)]) -> Vec<str> {
+    let at: Map<str, i64> = Map.new()
+    for i in s.items { at.insert(i.id.clone(), i.changed) }
+    [t.0.clone() for t in there if match at.lookup(t.0) { .Some(mine) => mine / 1000 < t.1 / 1000, .None => true }]
+}

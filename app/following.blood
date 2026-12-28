@@ -9,7 +9,7 @@ pub struct Following {
     priv held: Vec<bloodstream.core.Airing> = []
     /// The show that is asked about now, and until when nothing more is asked.
     priv asking: str = ""
-    priv rest: u64 = 0
+    rest: u64 = 0
 }
 
 /// What `Following` keeps on the disk, so that Home knows it from the first moment, also without a network.
@@ -172,10 +172,10 @@ pub fn App.nothing_new(a: App, d: bloodstream.core.Detail) -> str {
     }
 }
 
-/// Lets the show be, or follows it again.
+/// Lets the film or the show be, or follows it again.
 pub fn App.let_be(mut a: App, t: bloodstream.core.Title) {
     let on = a.library.toggle_followed(t.id)
     a.save_library()
     a.following.rest = 0
-    a.tell(if on { "${t.name} is back under Continue Watching." } else { "${t.name} is no longer under Continue Watching. Play an episode, and it is there again." })
+    a.tell(if on { "${t.name} is back under Continue Watching." } else { "${t.name} is no longer under Continue Watching. Play ${if t.kind is .Series { "an episode" } else { "it" }}, and it is there again." })
 }

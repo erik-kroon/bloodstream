@@ -58,6 +58,7 @@ pub enum Job {
     TogetherSay { hash: str, says: str }
     TogetherHear { hash: str }
     Renewal(RenewalJob)
+    Stremio(StremioJob)
 }
 
 /// A film for a television: a file of a torrent, what it is called, from where it begins, its sound by its number in the file, or the one
@@ -111,6 +112,7 @@ pub enum Done {
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
     Marks { show: str, marks: Option<Vec<bloodstream.core.Mark>> }
     Renewal(RenewalDone)
+    Stremio(StremioDone)
     /// The party can talk, and where this computer can be reached. Nothing when this source cannot be watched together.
     TogetherOpen { hash: str, at: Option<Vec<str>> }
     Together { hash: str, heard: Result<bloodstream.engine.Together, bloodstream.engine.Trouble> }
@@ -130,7 +132,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .TogetherSay { .. } => .Remote
         .CastOrder { .. } => .Remote
         .Listen { .. } => .Listen
-        .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } => .Disk
+        .Rest { .. } | .Empty | .Unkeep(_) | .SaveLibrary(_) | .SaveSettings(_) | .SaveAirings(_) | .SaveCopy { .. } | .BringCopy { .. } | .Stremio(.Settle(_)) | .Stremio(.Forget) => .Disk
         _ => .Web
     }
 }

@@ -7,11 +7,17 @@ pub shareable service Web {
     fn get(url: str, most: u64) -> Vec<u8> fails { Trouble }
     /// The same for something large, which may take its time for as long as it keeps coming.
     fn load(url: str, most: u64) -> Vec<u8> fails { Trouble } { Web.get(url, most)? }
+    /// Sends `body`, which is JSON, to `url`, and brings what it answers. It is for an account that somebody signed in to: an add-on is only asked.
+    fn post(_url: str, _body: str, _most: u64) -> Vec<u8> fails { Trouble } { fail .Offline }
     /// Begins to listen to an address that never ends, and says by which number it is known here. `extra` is what is said there besides, as
     /// names and values. See `sources/line`.
     fn begin(_url: str, _extra: [(str, str)]) -> u64 fails { Trouble } { fail .Offline }
     /// What came since the last time, which can be nothing. None at its end.
     fn more(_line: u64) -> Option<Vec<u8>> fails { Trouble } { .None }
+    /// What the server says of `name` before the bytes, or "" when it says nothing of it. Known once the first bytes came, as is `led_to`.
+    fn said(_line: u64, _name: str) -> str { "" }
+    /// The address that the bytes come from, which is another one when a server sent it on.
+    fn led_to(_line: u64) -> str { "" }
     /// Nobody listens any more. Once for each `begin`.
     fn hang_up(_line: u64) {}
     /// Gives up all that is under way, and whatever comes after. For when the app closes.

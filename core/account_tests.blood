@@ -1,0 +1,63 @@
+/// A library follows an account: all of it the first time, then only what changed.
+namespace bloodstream.core
+
+priv const LATER: i64 = 1_798_000_000
+
+priv fn told_of(id: str) -> Report { Report { title: Title { id: id.clone(), name: "Title $id" }, at: 500 } }
+
+priv fn at_minute(video: str, minutes: f64, at: i64) -> Watch { Watch { video: video.clone(), position: minutes * 60.0, length: 6000.0, at } }
+
+test "the first time the account takes the place of everything, but of what is kept for a trip" {
+    let l = Library { speed: 9e6, kept: [Kept { title: Title { id: "k" }, video: "k", hash: "h" }] }
+    let _ = l.toggle_saved(Title { id: "old", name: "Old" }, 5)
+    l.mark_seen(Title { id: "seen", name: "Seen" }, Watch { video: "seen", at: 6 })
+    l.replace_with([Report { saved: true, saved_at: 7, ..told_of("a") }, Report { going: .Some(at_minute("b", 20.0, 90)), ..told_of("b") }, told_of("gone")])
+    assert [t.id.clone() for t in l.saved()] == ["a"] && l.going().len() == 1 && l.resume_at("b", "b") == 1200.0
+    assert l.entries.len() == 2 && l.history().len() == 1 && l.kept.len() == 1 && l.speed == 9e6
+}
+
+test "an episode that is only up next is under Continue Watching, begins at its start, and stays there after a look" {
+    let show = Title { id: "s", kind: .Series, name: "Show" }
+    let l = Library {}
+    l.replace_with([Report { title: show.clone(), going: .Some(Watch { video: "s:1:3", label: "S1 E3", begun: true, at: 90 }) }])
+    assert l.going().len() == 1 && l.resume_at("s", "s:1:3") == 0.0 && l.followed().len() == 1
+    l.note(show, Watch { video: "s:1:3", position: 10.0, length: 3000.0, at: 95 })
+    assert l.going().len() == 1
+}
+
+test "what changed there changes here, and what was watched here later keeps its place" {
+    let l = Library {}
+    l.replace_with([Report { saved: true, saved_at: 7, going: .Some(at_minute("a", 10.0, 100)), ..told_of("a") }])
+    l.entries[0].watches[0].source = "mine"
+    l.follow_account([Report { saved: true, going: .Some(at_minute("a", 30.0, 200)), ..told_of("a") }, Report { saved: true, saved_at: 9, ..told_of("b") }])
+    assert l.resume_at("a", "a") == 1800.0 && l.entries[0].watches[0].source == "mine" && l.entries[0].saved_at == 7 && l.saved().len() == 2
+    l.note(told_of("a").title, at_minute("a", 50.0, 600))
+    l.follow_account([Report { saved: true, going: .Some(at_minute("a", 40.0, 400)), ..told_of("a") }])
+    assert l.resume_at("a", "a") == 3000.0
+}
+
+test "what was removed there is removed here, and what was seen stays seen" {
+    let l = Library {}
+    l.replace_with([Report { saved: true, saved_at: 7, ..told_of("a") }, Report { going: .Some(at_minute("b", 10.0, 100)), ..told_of("b") }])
+    l.mark_seen(told_of("c").title, Watch { video: "c", at: 90 })
+    l.follow_account([told_of("a"), told_of("b"), told_of("c"), told_of("never here")])
+    assert l.saved().is_empty() && l.going().is_empty() && l.watch("c", "c") is .Some(w) && w.finished && l.entry("a") is .None && l.entry("never here") is .None
+    // Somebody went on with it here after it was removed there.
+    l.note(told_of("b").title, at_minute("b", 20.0, 600))
+    l.follow_account([told_of("b")])
+    assert l.going().len() == 1
+}
+
+test "a number that no film has is not believed, and neither is a title without a name of its own" {
+    assert Report { title: Title { id: "" } }.checked(LATER) is .None
+    let long: str = ""
+    for _ in 0..5000u64 { long.push("x") }
+    assert Report { title: Title { id: "a", name: long } }.checked(LATER) is .None
+    let r = Report { saved: true, saved_at: LATER + 9, going: .Some(Watch { video: "a", position: -5.0, length: 1e300, at: -3 }), ..told_of("a") }.checked(LATER)
+    assert r is .Some(x) && x.saved_at == LATER && x.going is .Some(w) && w.position == 0.0 && w.length == 0.0 && w.at == 0
+}
+
+test "an episode is called by its numbers" {
+    assert episode_label("tt0052520:1:2") == "S1 E2" && episode_label("tt1:0:4") == "Special 4"
+    for id in ["tt0052520", "a:b:c", "tt1:1:99999999999", ""] { assert episode_label(id).is_empty() }
+}

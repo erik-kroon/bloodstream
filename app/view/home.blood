@@ -84,7 +84,7 @@ priv fn draw_hero(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
             v.spacer("below", .Fill, .Fixed { pt: 6.0 })
             match going {
                 .Some(g) => v.row("going", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                    if !g.watch.finished { progress(mut v, "done", 160.0, g.watch.position / std.num.max(g.watch.length, 1.0), (ink.bright, ink.faint.with_alpha(0.5))) }
+                    if !g.watch.finished { progress(mut v, "done", 160.0, g.watch.part(), (ink.bright, ink.faint.with_alpha(0.5))) }
                     line(mut v, "words", going_words(g, a.today), (BODY, ink.soft), width - 172.0)
                 }
                 .None => line(mut v, "about", about(t), (BODY, ink.soft), width)
@@ -127,7 +127,7 @@ pub fn App.own_pictures(a: App) -> Vec<str> {
     out
 }
 
-/// Go on, or Play for a film, and its page, and the library.
+/// Go on, or Play for a film, and its page, and the library, and the way out of Continue Watching for what is in it.
 priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     let ink = a.ink()
     let saved = a.library.is_saved(t.id)
@@ -139,6 +139,7 @@ priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
         if play is .Some((words, m)) { button(mut v, "play", .Some(.Play), words, .Main, ink, m.clone()) }
         button(mut v, "details", .Some(.Info), "Details", if play is .Some(_) { .Plain } else { .Main }, ink, .Open(t.clone()))
         button(mut v, "save", .Some(if saved { .Check } else { .Plus }), if saved { "Saved" } else { "Save" }, .Plain, ink, .Save(t.clone()))
+        if a.going_first() is .Some(_) { button(mut v, "drop", .Some(.Close), "Remove", .Plain, ink, .Follow(t.clone())) }
     }
 }
 
@@ -213,11 +214,14 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: Onward) {
     let (ink, w) = (a.ink(), a.poster_width())
     let w8 = g.watch.clone()
     let press = g.press()
-    let done = if g.is_new() { 0.0 } else if w8.finished || w8.length <= 0.0 { 1.0 } else { std.num.clamp(w8.position / w8.length, 0.0, 1.0) }
+    let done = if g.is_new() { 0.0 } else { w8.part() }
     let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(move press)
-        poster_picture(mut v, a, g.title.poster, (w, lit))
+        v.stack("top", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w * 1.5 } }) { mut v =>
+            poster_picture(mut v, a, g.title.poster, (w, lit))
+            v.row("corner", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => if lit == .Soft || ink.lights(v, "drop") == .Soft { drop_button(mut v, a, g.title) } }
+        }
         v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, done, (ink.bright, ink.faint.with_alpha(0.5))) }
         paragraph(mut v, "name", g.title.name, (NAME, ink.text), (w, 2))
         if g.is_new() {
@@ -229,7 +233,18 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: Onward) {
     }
 }
 
-/// "48 min left", "S1 E2 · 13 min left", "Next after S1 E2", "New episode · S1 E3", or "S1 E3 on Friday".
+/// Takes a title out of Continue Watching. It is there only under the pointer, so that the arrows go from poster to poster: the keys have
+/// Command-Backspace for it.
+priv fn drop_button(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
+    let lit = CINEMA.back.with_alpha(if a.ink().lights(v, "drop") == .Off { 0.72 } else { 0.95 })
+    v.row("drop", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(lit), border: .Some(CINEMA.line), border_w: 1.0, radius: 7.0 }) }) { mut v =>
+        v.on_click(.Follow(t.clone()))
+        v.describe(0, "Remove ${t.name} from Continue Watching")
+        symbol(mut v, "symbol", .Close, CINEMA.text)
+    }
+}
+
+/// "48 min left", "S1 E2 · 13 min left", "Next is S1 E3", "Next after S1 E2", "New episode · S1 E3", or "S1 E3 on Friday".
 priv fn going_words(g: Onward, today: str) -> str {
     let w = g.watch
     if w.finished {
@@ -237,6 +252,8 @@ priv fn going_words(g: Onward, today: str) -> str {
         if !g.plays() { let day = coming_words(s.released, today); return if day.starts_with("on ") || day == "tomorrow" { "${s.short()} $day" } else { "${s.short()}  ·  $day" } }
         return if g.is_new() { "New episode  ·  ${s.short()}" } else { "Next is ${s.short()}" }
     }
+    // Another app says that somebody is in it, and not how long it is.
+    if w.length <= 0.0 { return if w.label.is_empty() { "Not finished" } else if w.position > 0.0 { w.label.clone() } else { "Next is ${w.label}" } }
     let left = left_words(w.length - w.position)
     if w.label.is_empty() { left } else { "${w.label}  ·  $left" }
 }

@@ -1,0 +1,288 @@
+/// Somebody's account at Stremio: signing in to it, and the library here following the one there. Signing in happens in the browser, on Stremio's
+/// own page, and the library here is replaced only once all of the other one has come and was read. What the servers say is read in the package
+/// `stremio`, and what becomes of the library is in `core/account.blood`. So far nothing that somebody does here is sent there.
+namespace bloodstream
+
+@derive(Copy, Eq, Show)
+pub enum StremioStep {
+    Out
+    /// Stremio is asked for a page to sign in on.
+    Asking
+    /// The page is open in the browser.
+    Waiting
+    /// Signed in, and the library is on its way.
+    Getting
+    /// There is nothing in that library, and somebody has to say whether theirs shall be as empty.
+    Empty
+    In
+}
+
+pub struct Stremio {
+    pub step: StremioStep = .Out
+    /// What went wrong the last time, as a sentence, until something else happens.
+    pub said: str = ""
+    /// The page to sign in on.
+    pub page: str = ""
+    priv code: str = ""
+    /// What Stremio gave for the person. It goes to the workers, and nowhere else.
+    priv key: str = ""
+    /// A worker is asking.
+    priv busy: bool = false
+    /// When it is asked next whether somebody has signed in, and until when, on the app's clock.
+    priv due: u64 = 0
+    priv until: u64 = 0
+    /// When it is asked next what changed, by the clock on the wall.
+    priv next: i64 = 0
+}
+
+/// What a person does about it.
+@derive(Copy, Eq)
+pub enum StremioWish {
+    SignIn
+    /// Opens the page once more.
+    OpenPage
+    Cancel
+    /// Theirs shall be empty as well.
+    EmptyMine
+    SignOut
+}
+
+/// What a worker does for it.
+@derive(Eq)
+pub enum StremioJob {
+    /// Reads the key of somebody who signed in before.
+    Recall
+    Link
+    Read(str)
+    /// Gets the whole library. `now` is the one that is here, which is kept beside it first. `even_empty` when somebody said that it may be.
+    Fetch { key: str, now: str, even_empty: bool }
+    /// What changed there.
+    Look(str)
+    /// Writes down what the library there was like. It comes after the library here, on the lane that writes that: if Bloodstream ends in between,
+    /// what changed is only taken in once more.
+    Settle(str)
+    Forget
+    SignOut(str)
+}
+
+/// And what it brings back.
+pub enum StremioDone {
+    Recalled(Option<str>)
+    Linked(Result<bloodstream.stremio.Link, bloodstream.stremio.Trouble>)
+    /// The key that came for a code, or nothing yet.
+    Read { code: str, key: Result<Option<str>, bloodstream.stremio.Trouble> }
+    Fetched(Result<Brought, FetchTrouble>)
+    Looked { key: str, news: Result<Brought, bloodstream.stremio.Trouble> }
+}
+
+/// Titles, and all that the server said, to be written down.
+pub struct Brought {
+    pub titles: Vec<bloodstream.core.Report> = []
+    pub stock: str = ""
+    /// The key could be kept, so that nobody has to sign in the next time.
+    pub key_kept: bool = true
+}
+
+@derive(Copy, Eq, Show)
+pub enum FetchTrouble {
+    Theirs(bloodstream.stremio.Trouble)
+    /// There is nothing in it.
+    Nothing
+    /// The library as it was could not be kept, so nothing was replaced.
+    NoCopy
+}
+
+/// What the library there was like when it was last looked at. Somebody is signed in for as long as it is there.
+pub fn Places.stremio(p: Places) -> str { std.path.join(p.support, "stremio.json") }
+/// Where the key is on Linux, and in a rehearsal, which leaves the Keychain alone.
+pub fn Places.stremio_key(p: Places) -> str { std.path.join(p.support, "stremio.key") }
+
+/// So often it is asked whether somebody has signed in, and for so long, in nanoseconds.
+priv const CODE_EVERY: u64 = 2_000_000_000
+priv const CODE_FOR: u64 = 900_000_000_000
+/// So often it is asked what changed there, and so soon again while somebody is busy on the first page, in seconds.
+priv const LOOK_EVERY: i64 = 300
+priv const LOOK_AGAIN: i64 = 30
+
+// ---- what the app does about it
+
+/// Before the first turn: whether somebody is signed in.
+pub fn App.begin_stremio(mut a: App, p: Places) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(p.stremio()) ?? false) { return }
+    a.stremio.step = .In
+    a.stremio.busy = true
+    a.jobs.push(.Stremio(.Recall))
+}
+
+/// After every turn: asks when it is time to.
+pub fn App.tend_stremio(mut a: App) {
+    if a.stremio.busy { return }
+    match a.stremio.step {
+        .Waiting => {
+            if a.now >= a.stremio.until { a.leave_stremio("Nobody signed in on the page, so nothing was changed."); return }
+            if a.now < a.stremio.due { return }
+            a.stremio.busy = true
+            a.jobs.push(.Stremio(.Read(a.stremio.code.clone())))
+        }
+        .In => {
+            if a.wall < a.stremio.next { return }
+            // Nothing on the first page moves under somebody's fingers.
+            if a.is_busy_at_home() { a.stremio.next = a.wall + LOOK_AGAIN; return }
+            a.stremio.busy = true
+            a.jobs.push(.Stremio(.Look(a.stremio.key.clone())))
+        }
+        _ => {}
+    }
+}
+
+/// When it has its turn although nobody touches the app, for the clock of the window.
+pub fn App.stremio_wakes(a: App) -> Option<u64> {
+    if a.stremio.busy { return .None }
+    match a.stremio.step {
+        .Waiting => .Some(a.stremio.due)
+        .In => .Some(a.now + std.num.max(a.stremio.next - a.wall, 1).to_u64() * 1_000_000_000)
+        _ => .None
+    }
+}
+
+pub fn App.wish_stremio(mut a: App, w: StremioWish) {
+    match w {
+        .SignIn => if a.stremio.step == .Out { a.stremio = Stremio { step: .Asking }; a.jobs.push(.Stremio(.Link)) }
+        .OpenPage => if a.stremio.step == .Waiting { a.jobs.push(.Renewal(.Page(a.stremio.page.clone()))) }
+        .Cancel => if a.stremio.step is .Asking | .Waiting | .Empty { a.leave_stremio("") }
+        .EmptyMine => if a.stremio.step == .Empty { a.fetch_stremio(true) }
+        .SignOut => if a.stremio.step == .In {
+            a.jobs.push(.Stremio(.Forget))
+            if !a.stremio.key.is_empty() { a.jobs.push(.Stremio(.SignOut(a.stremio.key.clone()))) }
+            a.stremio = Stremio {}
+            a.tell("Signed out of Stremio. Your library stays as it is.")
+        }
+    }
+}
+
+/// Back to where nobody is signed in. A key that came already is given back.
+priv fn App.leave_stremio(mut a: App, why: str) {
+    if !a.stremio.key.is_empty() { a.jobs.push(.Stremio(.SignOut(a.stremio.key.clone()))) }
+    a.stremio = Stremio { said: why.clone() }
+}
+
+priv fn App.fetch_stremio(mut a: App, even_empty: bool) {
+    a.stremio.step = .Getting
+    a.jobs.push(.Stremio(.Fetch { key: a.stremio.key.clone(), now: std.json.encode(a.library), even_empty }))
+}
+
+/// What the workers bring. An answer that nobody waits for any more changes nothing.
+pub fn App.take_stremio(mut a: App, done: StremioDone) {
+    match done {
+        .Recalled(key) => {
+            if a.stremio.step != .In { return }
+            a.stremio.busy = false
+            match key { .Some(k) => a.stremio.key = k.clone(), .None => a.stremio = Stremio { said: "Bloodstream could not get at your sign-in. Sign in again." } }
+        }
+        .Linked(link) => {
+            if a.stremio.step != .Asking { return }
+            match link {
+                .Ok(l) => {
+                    a.stremio = Stremio { step: .Waiting, page: l.page.clone(), code: l.code.clone(), due: a.now + CODE_EVERY, until: a.now + CODE_FOR }
+                    a.wish_stremio(.OpenPage)
+                }
+                .Err(why) => a.leave_stremio(stremio_trouble(why))
+            }
+        }
+        .Read { code, key } => {
+            if a.stremio.step != .Waiting || a.stremio.code != code { return }
+            a.stremio.busy = false
+            a.stremio.due = a.now + CODE_EVERY
+            match key {
+                .Ok(.Some(k)) => { a.stremio.key = k.clone(); a.fetch_stremio(false) }
+                .Ok(.None) | .Err(.Away) => {}
+                .Err(why) => a.leave_stremio(stremio_trouble(why))
+            }
+        }
+        .Fetched(all) => if a.stremio.step == .Getting { a.take_library(all) }
+        .Looked { key, news } => if a.stremio.step == .In && a.stremio.key == key { a.take_changes(news) }
+    }
+}
+
+/// The whole library came, and takes the place of the one here.
+priv fn App.take_library(mut a: App, all: Result<Brought, FetchTrouble>) {
+    match all {
+        .Ok(f) => {
+            a.library.replace_with(f.titles)
+            a.settle_stremio(f)
+            a.stremio.step = .In
+            a.stremio.page = ""
+            a.stremio.code = ""
+            a.tell(if f.key_kept { "Your library is the one you have at Stremio now." } else { "Your library is the one you have at Stremio now. The sign-in could not be kept, so you have to sign in again the next time." })
+        }
+        .Err(.Nothing) => a.stremio.step = .Empty
+        .Err(.NoCopy) => a.leave_stremio("Your library could not be kept as it was before, maybe because the disk is full. So nothing was changed.")
+        .Err(.Theirs(why)) => a.leave_stremio(stremio_trouble(why))
+    }
+}
+
+/// What changed there changes here.
+priv fn App.take_changes(mut a: App, news: Result<Brought, bloodstream.stremio.Trouble>) {
+    a.stremio.busy = false
+    a.stremio.next = a.wall + LOOK_EVERY
+    match news {
+        .Ok(f) => if !f.stock.is_empty() { a.library.follow_account(f.titles); a.settle_stremio(f) }
+        .Err(.SignedOut) => { a.jobs.push(.Stremio(.Forget)); a.stremio = Stremio { said: "Stremio has signed you out. Your library stays as it is." } }
+        // It is asked again soon enough.
+        .Err(_) => {}
+    }
+}
+
+priv fn App.settle_stremio(mut a: App, f: Brought) {
+    a.stremio.next = a.wall + LOOK_EVERY
+    a.following.rest = 0
+    a.save_library()
+    a.jobs.push(.Stremio(.Settle(f.stock.clone())))
+}
+
+pub fn stremio_trouble(why: bloodstream.stremio.Trouble) -> str {
+    match why {
+        .Away => "Stremio could not be reached. Nothing was changed. Try again later."
+        .SignedOut => "Stremio did not accept the sign-in. Nothing was changed. Try once more."
+        .Damaged => "What Stremio answered could not be read. Nothing was changed. Try again later."
+    }
+}
+
+// ---- the worker
+
+priv fn do_stremio(job: StremioJob, places: Places) -> Option<Done> needs { bloodstream.sources.Web, bloodstream.safe.Safe, std.sys.Fs, std.sys.Clock } {
+    match job {
+        .Recall => .Some(.Stremio(.Recalled(bloodstream.safe.Safe.read())))
+        .Link => .Some(.Stremio(.Linked(try bloodstream.stremio.begin_link())))
+        .Read(code) => .Some(.Stremio(.Read { code: code.clone(), key: try bloodstream.stremio.read_link(code) }))
+        .Fetch { key, now, even_empty } => .Some(.Stremio(.Fetched(fetch_account(places, (key.clone(), now.clone()), even_empty, std.time.wall_ns() / 1_000_000_000))))
+        .Look(key) => .Some(.Stremio(.Looked { key: key.clone(), news: try look_at_account(places, key, std.time.wall_ns() / 1_000_000_000) }))
+        .Settle(text) => if save_whole(places.stremio(), text) { .None } else { .Some(.Trouble("Bloodstream couldn’t write down that you signed in to Stremio, maybe because the disk is full. You may have to sign in again.")) }
+        .Forget => { let _ = (try std.sys.Fs.remove(places.stremio())).is_ok(); bloodstream.safe.Safe.forget(); .None }
+        .SignOut(key) => { bloodstream.stremio.sign_out(key); .None }
+    }
+}
+
+/// Gets all of the library, and lays the one that is here beside its file, before anything takes its place. `by` is the key, and the library here.
+priv fn fetch_account(places: Places, by: (str, str), even_empty: bool, wall: i64) -> Result<Brought, FetchTrouble> needs { bloodstream.sources.Web, bloodstream.safe.Safe, std.sys.Fs } {
+    let (key, now) = by
+    match move (try bloodstream.stremio.fetch_library(key)) {
+        .Ok(items) => {
+            let titles = bloodstream.stremio.reports(items, wall)
+            if !even_empty && !titles.any({ t => !t.is_empty() }) { return .Err(.Nothing) }
+            if !keep_beside(places.library(), "before-stremio", now, wall) { return .Err(.NoCopy) }
+            .Ok(Brought { titles, stock: std.json.encode(bloodstream.stremio.Stock { items }), key_kept: bloodstream.safe.Safe.keep(key) })
+        }
+        .Err(why) => .Err(.Theirs(why))
+    }
+}
+
+/// What changed there since the last time. There is no stock in it when nothing did.
+priv fn look_at_account(places: Places, key: str, wall: i64) -> Brought needs { bloodstream.sources.Web, std.sys.Fs } fails { bloodstream.stremio.Trouble } {
+    let (stock, _) = load_json(places.stremio(), bloodstream.stremio.Stock {}, wall)
+    let changed = bloodstream.stremio.fetch_changes(key, stock)?
+    if changed.is_empty() { return Brought {} }
+    let titles = bloodstream.stremio.reports(changed, wall)
+    stock.take(changed)
+    Brought { titles, stock: std.json.encode(stock) }
+}

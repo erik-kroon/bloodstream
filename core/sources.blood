@@ -17,6 +17,8 @@ pub struct Source {
     pub url: str = ""
     pub trackers: Vec<str> = []
     pub seeders: Option<u32> = .None
+    /// The add-on says that the service behind the address has all of it already, so it begins at once.
+    pub cached: bool = false
     pub bytes: u64 = 0
     pub facts: Facts = Facts {}
     /// What has to be said to the address besides, as the add-on or the list that named it asks: names and values. See `Source.say`.
@@ -59,9 +61,15 @@ priv fn Source.road(s: Source) -> Road {
     if std.text.lower(s.url).split("#")[0].split("?")[0].contains(".m3u") { .Playlist } else { .File }
 }
 
-/// Whether it plays here, as far as anybody can tell before. The relay repacks an MKV out of a torrent, and nobody does that with one at an
-/// address, which macOS does not open.
-pub fn Source.plays_here(s: Source) -> bool { s.facts.plays_here() && !(std.os.macos() && s.road() is .File && s.facts.container is .Mkv) }
+/// Whether it plays here, as far as anybody can tell before.
+pub fn Source.plays_here(s: Source) -> bool { s.facts.plays_here() }
+
+/// Whether what is at its address may have to be repacked: an MKV, or what does not say what it is, and an MP4 unless its name says that it is
+/// in H.264, which always shows. Then its first bytes tell.
+pub fn Source.may_need_repacking(s: Source) -> bool {
+    if !s.url.starts_with("https://") || !(s.road() is .File) { return false }
+    match s.facts.container { .Mkv | .Unknown => true, .Mp4 => s.facts.picture != .H264, .Other => false }
+}
 
 /// How much else would change if this came in the place of `l`, from 0 for nothing. The add-on counts most, then what one hears, and
 /// then how it comes here, since what played that way once does so again.
@@ -77,7 +85,7 @@ pub fn Source.kin(s: Source) -> str { let m = maker_of(s.name); if m.is_empty() 
 
 /// Why a source is where it is in the list. Every place decides only between those that all earlier ones leave equal, and
 /// a smaller number goes first.
-priv fn places(s: Source, wants: Wants) -> [u64; 13] {
+priv fn places(s: Source, wants: Wants) -> [u64; 15] {
     let failed: u64 = if wants.failed.contains(s.key()) { 1 } else { 0 }
     let plays: u64 = if s.plays_here() && !s.facts.samples { 0 } else { 1 }
     // Nobody has it. Without a number it may well be alive.
@@ -85,6 +93,10 @@ priv fn places(s: Source, wants: Wants) -> [u64; 13] {
     // A dub that nobody asked for is worse than a smaller picture.
     let strange: u64 = if s.facts.many_tongues || s.facts.tongues.may_have(wants.speech) { 0 } else { 1 }
     let camera: u64 = if s.facts.rip is .Camera { 1 } else { 0 }
+    // What a service has already goes before what is still to be fetched, also in another quality. When somebody asked for this very quality
+    // while a film played, only among those that have it.
+    let waits: u64 = if s.cached { 0 } else { 1 }
+    let waits_first = if wants.like is .Some(_) { 0 } else { waits }
     // With fewer than five it stops now and then.
     let thin: u64 = if s.seeders is .Some(n) && n < 5 { 1 } else { 0 }
     let other = match wants.like { .Some(l) => s.unlikeness(l), .None => 0 }
@@ -96,7 +108,7 @@ priv fn places(s: Source, wants: Wants) -> [u64; 13] {
     let heavy: u64 = if smooth { 0 } else { 1 }
     let amiss: u64 = if smooth && !best { 100 + s.misfit(wants) - s.company() } else { 0 }
     let dull: u64 = if smooth { 10 - s.richness(wants) } else { 0 }
-    [failed, plays, dead, strange, camera, thin, quality_place(s.facts.quality, wants.quality), other, trust, heavy, amiss, dull, std.u64.MAX - crowd(s)]
+    [failed, plays, dead, strange, camera, waits_first, thin, quality_place(s.facts.quality, wants.quality), waits, other, trust, heavy, amiss, dull, std.u64.MAX - crowd(s)]
 }
 
 /// What was asked for goes first, then the next one down, and what is better only after that: it may be too much for the line.
@@ -157,7 +169,7 @@ pub fn Wants.rank(wants: Wants, mut sources: Vec<Source>) {
     sources.sort_by { a, b =>
         let (x, y) = (places(a, wants), places(b, wants))
         let out: Ordering = .Equal
-        for i in 0..13u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
+        for i in 0..15u64 { if x[i] != y[i] { out = x[i].cmp(y[i]); break } }
         out
     }
 }
@@ -201,6 +213,17 @@ pub fn Source.say(mut s: Source, name: str, value: str) {
     if !is_name || !is_plain || NOT_OURS.any({ n => n == key }) { return }
     s.headers.retain({ h => std.text.lower(h.0) != key })
     if s.headers.len() < MOST_HEADERS { s.headers.push((name.clone(), says)) }
+}
+
+/// What kind of file it is, as its name ends: "MKV". "" when neither its name nor its address says so, as with many add-ons, and nobody
+/// has opened it yet.
+pub fn Source.file_kind(s: Source) -> str {
+    for name in [s.file_name.clone(), s.name.clone(), s.url.split("#")[0].split("?")[0].clone()] {
+        if Container.from_name(name) is .Unknown { continue }
+        let parts = name.trim().split(".")
+        return std.text.upper(parts[parts.len() - 1])
+    }
+    match s.facts.container { .Mkv => "MKV", .Mp4 => "MP4", _ => "" }
 }
 
 /// "1080p · Disc · H.265 · HDR".

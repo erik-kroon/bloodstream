@@ -6,8 +6,8 @@ namespace bloodstream
 priv const NEAR: f32 = 6.0
 priv const NEAR_LIGHTS: f32 = 8.0
 
-priv const PAGES: [str; 33] = [
-    "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "live", "watching-live", "settings", "film", "sources", "many", "show"
+priv const PAGES: [str; 37] = [
+    "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "live", "watching-live", "settings", "film", "sources", "sources-asking", "sources-none", "many", "cached", "film-sources", "show"
     "playing", "episode", "intro", "ending", "captions", "cast", "cast-none", "quality", "casting", "airplay", "failed", "over", "over-show", "jumped", "beside", "disc-menu", "disc-cast", "disc-there"
 ]
 

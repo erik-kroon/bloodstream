@@ -91,6 +91,27 @@ fn more_of(line: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Option
     .None
 }
 
+/// The answer that the bytes of the line came with.
+priv fn answer_to(line: u64) -> Option<mackit.base.Ref> needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let ear = mackit.base.ref_if(line)?
+    Net.answer_of(mackit.base.ref_if(mackit.base.Runtime.memory(ear).offset(ASKED).number())?)
+}
+
+/// What it says of `name`.
+fn said_of(line: u64, name: str) -> str needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    match answer_to(line) { .Some(a) => mackit.base.text_of(Net.field(a, mackit.base.pooled(name))) ?? "", .None => "" }
+}
+
+/// Where it came from.
+fn origin_of(line: u64) -> str needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(a) = answer_to(line) else { return "" }
+    match Net.url_of(a) { .Some(u) => mackit.base.text_of(Net.address(u)) ?? "", .None => "" }
+}
+
 /// Lets go of the line. What it keeps is freed only after macOS has said the last word about it.
 fn end_line(line: u64) needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let .Some(ear) = mackit.base.ref_if(line) else { return }

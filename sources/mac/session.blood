@@ -16,6 +16,8 @@ pub shareable extern service Net {
     @objc("invalidateAndCancel") priv fn end(session: mackit.base.Ref)
     @objc_class("NSMutableURLRequest") priv fn c_request() -> mackit.base.Ref
     @objc("requestWithURL:") priv fn request(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setHTTPMethod:") priv fn set_method(request: mackit.base.Ref, word: mackit.base.Ref)
+    @objc("setHTTPBody:") priv fn set_body(request: mackit.base.Ref, data: mackit.base.Ref)
     @objc("dataTaskWithRequest:") priv fn task(session: mackit.base.Ref, request: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("setDelegate:") priv fn tell(task: mackit.base.Ref, who: mackit.base.Ref)
     @objc("response") priv fn answer_of(task: mackit.base.Ref) -> Option<mackit.base.Ref>
@@ -27,12 +29,14 @@ pub shareable extern service Net {
     @objc("absoluteString") priv fn address(url: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("code") priv fn code(error: mackit.base.Ref) -> i64
     @objc_class("NSMutableData") priv fn c_data() -> mackit.base.Ref
+    @objc("dataUsingEncoding:") priv fn data_of(text: mackit.base.Ref, encoding: u64) -> Option<mackit.base.Ref>
     @objc("appendData:") priv fn append(all: mackit.base.Ref, more: mackit.base.Ref)
     @c_symbol("bloodstream_web_came") priv fn came_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     @c_symbol("bloodstream_web_ended") priv fn ended_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     // For what never ends: see `line.blood`.
     @objc("suspend") fn rest(task: mackit.base.Ref)
     @objc("setValue:forHTTPHeaderField:") fn say(request: mackit.base.Ref, value: mackit.base.Ref, name: mackit.base.Ref)
+    @objc("valueForHTTPHeaderField:") fn field(answer: mackit.base.Ref, name: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("setLength:") fn cut(all: mackit.base.Ref, to: u64)
     @c_symbol("bloodstream_web_line_came") fn line_came_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     priv fn signal(count: i64) -> mackit.base.Ref = "dispatch_semaphore_create"
@@ -117,13 +121,19 @@ pub layer Web.Mac: bloodstream.sources.Web needs { Net, mackit.base.Cf, mackit.b
     // The session itself is closed only when nobody can ask any more: a request on a closed one would end the program.
     let closing: std.sync.Shared<std.sync.Atomic<bool>> = std.sync.Shared.new_atomic(false)
 
-    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((session, ears), url, most, closing)? }
+    fn get(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((session, ears), Ask { url: url.clone(), most }, closing)? }
 
-    fn load(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((patient, ears), url, most, closing)? }
+    fn load(url: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((patient, ears), Ask { url: url.clone(), most }, closing)? }
+
+    fn post(url: str, body: str, most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { fetch_safely((patient, ears), Ask { url: url.clone(), body: body.clone(), most }, closing)? }
 
     fn begin(url: str, extra: [(str, str)]) -> u64 fails { bloodstream.sources.Trouble } { begin_line((endless, long_ears), url, extra, closing)? }
 
     fn more(line: u64) -> Option<Vec<u8>> fails { bloodstream.sources.Trouble } { more_of(line, closing)? }
+
+    fn said(line: u64, name: str) -> str { said_of(line, name) }
+
+    fn led_to(line: u64) -> str { origin_of(line) }
 
     fn hang_up(line: u64) { end_line(line) }
 
@@ -135,19 +145,38 @@ priv const TIMED_OUT: u64 = 1001
 
 priv fn trouble_of(error: u64) -> bloodstream.sources.Trouble { if error == TIMED_OUT { .Late } else { .Offline } }
 
-priv fn fetch_safely(by: (mackit.base.Ref, mackit.base.Ref), url: str, most: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
-    // Never a file, and nothing that others on the way could read or change.
-    if !url.starts_with("https://") { fail .Strange }
-    let pool = mackit.base.Cf.push()
-    defer mackit.base.Cf.pop(pool)
-    fetch(by, url, most, closing)?
+/// What is asked for: what is at `url`, up to `most` bytes, or what it answers to `body`.
+priv struct Ask { url: str, body: str = "", most: u64 }
+
+/// `NSUTF8StringEncoding`
+priv const UTF8: u64 = 4
+
+/// The request for `ask`, or nothing when its address is none.
+priv fn request_for(ask: Ask) -> Option<mackit.base.Ref> needs { Net, mackit.base.Cf } {
+    let .Some(address) = mackit.base.url(mackit.base.pooled(ask.url)) else { return .None }
+    let request = Net.request(Net.c_request(), address)
+    if ask.body.is_empty() { return .Some(request) }
+    let .Some(data) = Net.data_of(mackit.base.pooled(ask.body), UTF8) else { return .None }
+    Net.set_method(request, mackit.base.pooled("POST"))
+    Net.set_body(request, data)
+    Net.say(request, mackit.base.pooled("application/json"), mackit.base.pooled("Content-Type"))
+    .Some(request)
 }
 
-priv fn fetch(by: (mackit.base.Ref, mackit.base.Ref), url: str, most: u64, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+priv fn fetch_safely(by: (mackit.base.Ref, mackit.base.Ref), ask: Ask, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    // Never a file, and nothing that others on the way could read or change.
+    if !ask.url.starts_with("https://") { fail .Strange }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    fetch(by, ask, closing)?
+}
+
+priv fn fetch(by: (mackit.base.Ref, mackit.base.Ref), ask: Ask, closing: std.sync.Shared<std.sync.Atomic<bool>>) -> Vec<u8> needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { bloodstream.sources.Trouble } {
     let (session, ears) = by
+    let most = ask.most
     if closing.with({ c => c.load(.Acquire) }) { fail .Offline }
-    let .Some(address) = mackit.base.url(mackit.base.pooled(url)) else { fail .Strange }
-    let .Some(task) = Net.task(session, Net.request(Net.c_request(), address)) else { fail .Offline }
+    let .Some(request) = request_for(ask) else { fail .Strange }
+    let .Some(task) = Net.task(session, request) else { fail .Offline }
     let (ear, bytes, done) = (ears.object(EAR_BYTES), mackit.base.Cf.new(Net.c_data()), Net.signal(0))
     defer { for o in [ear, bytes, done] { mackit.base.Cf.release(o) } }
     let memory = mackit.base.Runtime.memory(ear)

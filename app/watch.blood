@@ -190,8 +190,8 @@ pub fn App.which_source(a: App, all: [bloodstream.core.Source], of: (str, str), 
     let (before, kin) = (match a.library.watch(of.0, of.1) { .Some(w) => w.source.clone(), .None => "" }, a.library.kin(of.0))
     if !before.is_empty() && all.find_index({ s => s.key() == before && a.may_take(s, failed) }) is .Some(same) && a.has_wish(of.0, all[same]) { return .Some(if all[same].facts.rip is .Camera && !(all[best].facts.rip is .Camera) { best } else { same }) }
     if kin.is_empty() { return .Some(best) }
-    // One that hardly anybody has is not worth it.
-    .Some(all.find_index({ s => s.kin() == kin && a.may_take(s, failed) && a.has_wish(of.0, s) && (s.seeders ?? 5) >= 5 }) ?? best)
+    // One that hardly anybody has is not worth it, and neither is one to wait for while another is there already.
+    .Some(all.find_index({ s => s.kin() == kin && a.may_take(s, failed) && a.has_wish(of.0, s) && (s.seeders ?? 5) >= 5 && (s.cached || !all[best].cached) }) ?? best)
 }
 
 priv fn App.may_take(a: App, s: bloodstream.core.Source, failed: Vec<str>) -> bool { !failed.contains(s.key()) && (a.settings.screen != .Here || s.plays_here()) }
@@ -326,7 +326,8 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             a.watch[0].file = file
             a.watch[0].length = p.length
             a.watch[0].playable = .Some(p.clone())
-            if a.settings.screen != .Here { if a.pretends { a.tell("${screen_app(a.settings.screen)} would open it.") } else { a.jobs.push(.Outside { url: p.url.clone(), app: screen_app(a.settings.screen) }) }; return }
+            a.learn_kind(p)
+            if a.settings.screen != .Here { if a.pretends { a.tell("${screen_app(a.settings.screen)} would open it.") } else { a.jobs.push(.Outside { url: if a.watch[0].source is .Some(s) && s.hash.is_empty() { s.url.clone() } else { p.url.clone() }, app: screen_app(a.settings.screen) }) }; return }
             let start = a.watch[0].start
             a.watch[0].stage = .Playing
             a.watch[0].stalled = true
@@ -359,6 +360,16 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
         }
         .Err(why) => a.give_up(match why { .Away => "Nobody had that one.", .Format => "That one can’t be played on $HERE.", .NoCues => "One can’t jump around in that one.", .Damaged => "That one is damaged." })
     }
+}
+
+/// The relay repacks what is at an address only when it is an MKV, so then the list can say so, also when the name did not.
+priv fn App.learn_kind(mut a: App, p: bloodstream.relay.Playable) {
+    let .Some(s) = a.watch[0].source.clone() else { return }
+    if !s.hash.is_empty() || p.url == s.url { return }
+    let key = s.key()
+    if a.watch[0].sources.find_index({ x => x.key() == key }) is .Some(i) { a.watch[0].sources[i].facts.container = .Mkv }
+    s.facts.container = .Mkv
+    a.watch[0].source = .Some(s)
 }
 
 /// The name of another player, as macOS knows it.

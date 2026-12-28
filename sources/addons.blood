@@ -200,7 +200,7 @@ priv fn read_stream(from: str, s: std.json.Cursor) -> Option<bloodstream.core.So
     if facts.container is .Unknown && !is_torrent { facts.container = bloodstream.core.Container.from_name(url.split("#")[0].split("?")[0]) }
     let trackers = [t[8..].clone() for t in texts(s, "sources") if t.starts_with("tracker:")]
     let file: Option<u32> = match (try s.opt_u64("fileIdx")) { .Ok(.Some(n)) => .Some(n.to_u32()), _ => .None }
-    let out = bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), bytes: size, facts }
+    let out = bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), cached: !is_torrent && marked_cached(label, about), bytes: size, facts }
     // Only to an address is anything said.
     if !is_torrent { for (key, value) in extra { out.say(key, value) } }
     .Some(out)
@@ -211,6 +211,14 @@ priv fn marked_seeders(s: str) -> Option<u32> {
     let word = after(s, "👤")?
     let n: Option<u64> = try std.num.parse_u64(word)
     if n is .Some(many) { .Some(many.to_u32()) } else { .None }
+}
+
+/// Whether the service that the add-on goes through has the file already: a flash says so, or a plus after the short name of the service
+/// at the beginning, as in "[RD+]".
+priv fn marked_cached(label: str, about: str) -> bool {
+    if label.contains("⚡") || about.contains("⚡") { return true }
+    let service = label.split("]")[0]
+    label.contains("]") && service.starts_with("[") && service.ends_with("+") && service.len() <= 5
 }
 
 priv fn marked_size(s: str) -> u64 {

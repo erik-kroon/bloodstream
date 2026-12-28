@@ -91,7 +91,7 @@ pub fn App.tend_renewal(mut a: App) {
 }
 
 /// Somebody is on the first page and pressed something a moment ago.
-priv fn App.is_busy_at_home(a: App) -> bool { a.page == .Section(.Home) && !a.shows_film() && a.touched > 0 && a.now < a.touched + QUIET }
+fn App.is_busy_at_home(a: App) -> bool { a.page == .Section(.Home) && !a.shows_film() && a.touched > 0 && a.now < a.touched + QUIET }
 
 /// When it has its turn although nobody touches the app, for the clock of the window.
 pub fn App.renewal_wakes(a: App) -> Option<u64> {

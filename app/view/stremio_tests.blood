@@ -1,0 +1,29 @@
+/// The account at Stremio in the settings, as somebody uses it.
+namespace bloodstream
+
+priv fn stremio_rows() -> ui.Id { ui.key("settings").child("page").child("stremio").child("rows") }
+
+test "to sign in asks first, since it replaces the library, and only the second press does it" {
+    let a = sampled("settings")
+    let yes = stremio_rows().child("sure").child("ask").child("yes")
+    assert !shows_on(a, draw_settings, yes)
+    press_on(mut a, draw_settings, stremio_rows().child("row").child("in"))
+    assert a.stremio.step == .Out && shows_on(a, draw_settings, yes)
+    press_on(mut a, draw_settings, yes)
+    assert a.stremio.step == .Asking && a.jobs.any({ j => j is .Stremio(.Link) })
+}
+
+test "each step has what can be done about it" {
+    let button: fn(str) -> ui.Id = { key => stremio_rows().child("row").child("buttons").child(key) }
+    let a = sampled("settings-stremio-waiting")
+    press_on(mut a, draw_settings, button("page"))
+    assert a.jobs.any({ j => j is .Renewal(.Page(_)) })
+    press_on(mut a, draw_settings, button("no"))
+    assert a.stremio.step == .Out
+    let b = sampled("settings-stremio-empty")
+    press_on(mut b, draw_settings, button("yes"))
+    assert b.stremio.step == .Getting
+    let c = sampled("settings-stremio-in")
+    press_on(mut c, draw_settings, button("out"))
+    assert c.stremio.step == .Out && c.jobs.any({ j => j is .Stremio(.Forget) })
+}

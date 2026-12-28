@@ -1,0 +1,191 @@
+/// Signing in to Stremio as somebody meets it: what they are asked, what becomes of their library, and that nothing becomes of it when something goes wrong.
+namespace bloodstream
+
+priv const LINKED: str = "{\"result\":{\"success\":true,\"code\":\"AB12\",\"link\":\"https://link.stremio.com/AB12\"}}"
+priv const SIGNED: str = "{\"result\":{\"success\":true,\"authKey\":\"KEY\"}}"
+priv const NOBODY_YET: str = "{\"error\":{\"code\":101,\"message\":\"Invalid or expired token\"}}"
+priv const SAVED_ONE: str = "{\"result\":[{\"_id\":\"tt9\",\"name\":\"Theirs\",\"type\":\"movie\",\"removed\":false,\"temp\":false,\"_mtime\":\"2026-01-01T00:00:00Z\",\"state\":{}}]}"
+priv const REMOVED_ONE: str = "{\"result\":[{\"_id\":\"tt9\",\"name\":\"Theirs\",\"type\":\"movie\",\"removed\":true,\"temp\":false,\"_mtime\":\"2026-02-01T00:00:00Z\",\"state\":{}}]}"
+
+/// Stremio's servers: what they say about a code, about the library, and about when that was changed. They take no other question.
+priv layer Web.Account(move code: str, move library: str, move changes: str): bloodstream.sources.Web {
+    fn get(url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        if url.contains("/create?") { return std.bytes.of_str(LINKED) }
+        std.bytes.of_str(code)
+    }
+    fn post(url: str, _body: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } {
+        if url.ends_with("/datastoreGet") { return std.bytes.of_str(library) }
+        if url.ends_with("/datastoreMeta") { return std.bytes.of_str(changes) }
+        if url.ends_with("/logout") { return [] }
+        fail .Refused(403)
+    }
+    fn stop() {}
+}
+
+/// Has what it was made with, and takes whatever it is given, or nothing.
+priv layer Safe.Pocket(move has: str, takes: bool): bloodstream.safe.Safe {
+    fn read() -> Option<str> { if has.is_empty() { .None } else { .Some(has.clone()) } }
+    fn keep(_secret: str) -> bool { takes }
+    fn forget() {}
+}
+
+/// Somebody with a film they saved, one they are in the middle of, and one they have seen.
+priv fn owner() -> App {
+    let a = App { now: 1_000_000_000_000, wall: 1_798_000_000, today: "2026-12-26" }
+    let _ = a.library.toggle_saved(bloodstream.core.Title { id: "tt1", name: "Mine" }, 5)
+    a.library.note(bloodstream.core.Title { id: "tt2", name: "Begun" }, bloodstream.core.Watch { video: "tt2", position: 900.0, length: 6000.0, at: 7 })
+    a.library.mark_seen(bloodstream.core.Title { id: "tt3", name: "Seen" }, bloodstream.core.Watch { video: "tt3", at: 8 })
+    a
+}
+
+/// The workers do all that was asked, until nothing is left. Whether the browser was opened.
+priv fn App.work_off(mut a: App, p: Places) -> bool needs { bloodstream.sources.Web, bloodstream.safe.Safe, std.sys.Fs, std.sys.Clock } {
+    let opened = false
+    while !a.jobs.is_empty() {
+        for j in move std.mem.take(mut a.jobs) {
+            match j {
+                .Stremio(errand) => if do_stremio(errand, p) is .Some(d) { a.land(d) }
+                .SaveLibrary(text) => { let _ = save_whole(p.library(), text) }
+                .Renewal(.Page(url)) => opened = url == "https://link.stremio.com/AB12"
+                _ => {}
+            }
+        }
+    }
+    opened
+}
+
+/// Some seconds later.
+priv fn App.wait_seconds(mut a: App, n: u64) { a.now += n * 1_000_000_000; a.wall += n.to_i64(); a.tend_stremio() }
+
+priv fn places_here() -> Places needs { std.sys.Fs } fails { std.sys.IoError } { let p = Places.inside("/here"); p.ensure()?; p }
+
+test "somebody signs in in the browser, and their library is the one at Stremio, with the old one beside it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Safe.Pocket("", true) } {
+        let p = places_here()?
+        let a = owner()
+        let before = std.json.encode(a.library)
+        provide { Web.Account(NOBODY_YET.clone(), SAVED_ONE.clone(), "") } {
+            a.hear(.Stremio(.SignIn))
+            assert a.work_off(p) && a.stremio.step == .Waiting
+            a.wait_seconds(3)
+            let _ = a.work_off(p)
+            // Nobody has yet, so nothing is different.
+            assert a.stremio.step == .Waiting && std.json.encode(a.library) == before
+        }
+        provide { Web.Account(SIGNED.clone(), SAVED_ONE.clone(), "") } {
+            a.wait_seconds(3)
+            let _ = a.work_off(p)
+        }
+        assert a.stremio.step == .In && [t.name.clone() for t in a.library.saved()] == ["Theirs"] && a.library.entries.len() == 1
+        let kept = [f.name.clone() for f in std.sys.Fs.list(p.support)? if f.name.contains("before-stremio")]
+        assert kept.len() == 1 && std.sys.Fs.read_text(std.path.join(p.support, kept[0]))? == before
+        // What is on the disk is what shows, and the key is in none of it.
+        assert load_json(p.library(), bloodstream.core.Library {}, 1).0 == a.library && !std.sys.Fs.read_text(p.stremio())?.contains("KEY")
+    }
+}
+
+test "when anything goes wrong the library stays as it was, and a sentence says so" {
+    for (code, library) in [("<html>", SAVED_ONE), ("{\"error\":{\"code\":1}}", SAVED_ONE), (SIGNED, "{\"result\":[{\"_id\":\"tt9\""), (SIGNED, "nonsense"), (SIGNED, "{\"error\":{\"code\":1}}"), (SIGNED, "")] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Safe.Pocket("", true), Web.Account(code.clone(), library.clone(), "") } {
+            let p = places_here()?
+            let a = owner()
+            let before = a.library.clone()
+            a.hear(.Stremio(.SignIn))
+            let _ = a.work_off(p)
+            a.wait_seconds(3)
+            let _ = a.work_off(p)
+            assert a.stremio.step == .Out && a.stremio.said.contains("Nothing was changed") && a.library == before && !std.sys.Fs.exists(p.stremio())?
+        }
+    }
+}
+
+test "an empty library replaces theirs only once they said so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Safe.Pocket("", true), Web.Account(SIGNED.clone(), REMOVED_ONE.clone(), "") } {
+        let p = places_here()?
+        for sure in [false, true] {
+            let a = owner()
+            let before = a.library.clone()
+            a.hear(.Stremio(.SignIn))
+            let _ = a.work_off(p)
+            a.wait_seconds(3)
+            let _ = a.work_off(p)
+            assert a.stremio.step == .Empty && a.library == before
+            a.hear(.Stremio(if sure { .EmptyMine } else { .Cancel }))
+            let _ = a.work_off(p)
+            assert a.library.entries.is_empty() == sure && (a.stremio.step == .In) == sure
+        }
+    }
+}
+
+test "nobody signs in for a quarter of an hour, or they say no, and an answer that comes after that changes nothing" {
+    let a = owner()
+    let before = a.library.clone()
+    a.hear(.Stremio(.SignIn))
+    a.land(.Stremio(.Linked(.Ok(bloodstream.stremio.Link { code: "AB12", page: "https://link.stremio.com/AB12" }))))
+    a.wait_seconds(901)
+    assert a.stremio.step == .Out && !a.stremio.said.is_empty()
+    a.hear(.Stremio(.SignIn))
+    a.hear(.Stremio(.Cancel))
+    assert a.stremio.step == .Out && a.stremio.said.is_empty()
+    a.jobs = []
+    a.land(.Stremio(.Read { code: "AB12", key: .Ok(.Some("KEY")) }))
+    a.land(.Stremio(.Fetched(.Ok(Brought {}))))
+    assert a.library == before && a.stremio.step == .Out && a.jobs.is_empty()
+}
+
+test "the next time it is open somebody is still signed in, and what changed at Stremio changes here" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Safe.Pocket("KEY", true) } {
+        let p = places_here()?
+        let a = owner()
+        let _ = a.library.toggle_saved(bloodstream.core.Title { id: "tt9", name: "Theirs" }, 9)
+        assert save_whole(p.stremio(), std.json.encode(bloodstream.stremio.Stock { items: [bloodstream.stremio.Item { id: "tt9", changed: 1_767_225_600_000, raw: "{}" }] }))
+        a.begin_stremio(p)
+        provide { Web.Account("", REMOVED_ONE.clone(), "{\"result\":[[\"tt9\",1769904000000]]}") } {
+            let _ = a.work_off(p)
+            assert a.stremio.step == .In
+            a.tend_stremio()
+            let _ = a.work_off(p)
+        }
+        // The one that was removed there is gone, and all else is as it was.
+        assert a.library.entry("tt9") is .None && a.library.entries.len() == 3
+        a.tend_stremio()
+        assert a.jobs.is_empty() && a.stremio_wakes() is .Some(at) && at > a.now
+        // Without a network it is asked again later, and when Stremio does not know the key any more it says so.
+        provide { Web.Account("", "", "{\"error\":{\"code\":9}}") } { a.wait_seconds(301); let _ = a.work_off(p); assert a.stremio.step == .In }
+        provide { Web.Account("", "", "{\"error\":{\"code\":1}}") } { a.wait_seconds(301); let _ = a.work_off(p) }
+        assert a.stremio.step == .Out && a.stremio.said.contains("signed you out") && a.library.entries.len() == 3 && !std.sys.Fs.exists(p.stremio())?
+    }
+}
+
+test "to sign out leaves the library alone, and nobody is signed in the next time" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Safe.Pocket("KEY", true), Web.Account("", "", "") } {
+        let p = places_here()?
+        assert save_whole(p.stremio(), std.json.encode(bloodstream.stremio.Stock {}))
+        let a = owner()
+        let before = a.library.clone()
+        a.begin_stremio(p)
+        let _ = a.work_off(p)
+        a.hear(.Stremio(.SignOut))
+        let _ = a.work_off(p)
+        assert a.library == before && a.stremio.step == .Out
+        let next = App {}
+        next.begin_stremio(p)
+        assert next.jobs.is_empty() && next.stremio.step == .Out
+    }
+}
+
+test "a key that cannot be read or kept is said, and never stops anybody" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Safe.Pocket("", false), Web.Account(SIGNED.clone(), SAVED_ONE.clone(), "") } {
+        let p = places_here()?
+        assert save_whole(p.stremio(), std.json.encode(bloodstream.stremio.Stock {}))
+        let a = owner()
+        a.begin_stremio(p)
+        let _ = a.work_off(p)
+        assert a.stremio.step == .Out && a.stremio.said.contains("Sign in again") && a.library.entries.len() == 3
+        a.hear(.Stremio(.SignIn))
+        let _ = a.work_off(p)
+        a.wait_seconds(3)
+        let _ = a.work_off(p)
+        assert a.stremio.step == .In && a.notice.contains("could not be kept") && a.library.entries.len() == 1
+    }
+}

@@ -20,6 +20,8 @@ pub struct Watch {
     pub ticked: bool = false
     /// By how many seconds its subtitles were moved, with this source.
     pub shift: f64 = 0.0
+    /// Another app says that somebody is in it, or that it is up next, although less of it was watched than makes it so here.
+    pub begun: bool = false
 }
 
 @derive(Eq, std.Json)
@@ -34,7 +36,8 @@ pub struct Entry {
     /// file has its own. Nothing until they chose: then it is as Settings say.
     pub captions: str = ""
     pub sound: str = ""
-    /// Of a show: somebody let it be. To watch it again, or to save it, takes that back.
+    /// Somebody let it be: it is not under what they go on with, and their place in it stays. To watch it again takes that back, and to save
+    /// a show does too.
     pub given_up: bool = false
     /// They chose subtitles that are pictures, where there may have been text in the same language.
     pub pictures: bool = false
@@ -63,7 +66,9 @@ pub struct Going {
 priv const LOOK_SECONDS: f64 = 60.0
 
 /// Whether it was watched for longer than a look.
-fn Watch.is_begun(w: Watch) -> bool { w.finished || w.position >= LOOK_SECONDS }
+fn Watch.is_begun(w: Watch) -> bool { w.finished || w.begun || w.position >= LOOK_SECONDS }
+/// How much of it was watched, from 0 to 1. Nothing is known of one whose length nobody said.
+pub fn Watch.part(w: Watch) -> f64 { if w.finished { 1.0 } else if w.length <= 0.0 { 0.0 } else { std.num.clamp(w.position / w.length, 0.0, 1.0) } }
 pub fn Entry.is_begun(e: Entry) -> bool { e.watches.any({ w => w.is_begun() }) }
 
 /// Whether what is left is only the credits.
@@ -91,8 +96,8 @@ priv fn Entry.watch_for(mut e: Entry, video: str, label: str) -> u64 {
 pub fn Library.note(mut l: Library, title: Title, now: Watch) {
     let i = l.entry_for(title)
     let k = l.entries[i].watch_for(now.video, now.label)
-    let seen = l.entries[i].watches[k].finished
-    l.entries[i].watches[k] = Watch { finished: now.finished || is_finished(now.position, now.length) || (seen && now.position < LOOK_SECONDS), ..now.clone() }
+    let (seen, begun) = (l.entries[i].watches[k].finished, l.entries[i].watches[k].begun)
+    l.entries[i].watches[k] = Watch { finished: now.finished || is_finished(now.position, now.length) || (seen && now.position < LOOK_SECONDS), begun: now.begun || begun, ..now.clone() }
     if l.entries[i].watches[k].is_begun() { l.entries[i].given_up = false }
 }
 
@@ -158,7 +163,8 @@ pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {
     let on = !l.entries[i].saved
     l.entries[i].saved = on
     l.entries[i].saved_at = if on { at } else { 0 }
-    if on { l.entries[i].given_up = false }
+    // A film is saved for some day, which does not mean that somebody goes on with it now.
+    if on && title.kind is .Series { l.entries[i].given_up = false }
     l.sweep()
     on
 }
@@ -166,7 +172,7 @@ pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {
 pub fn Library.is_saved(l: Library, id: str) -> bool { if l.entry(id) is .Some(i) { l.entries[i].saved } else { false } }
 
 /// Drops what nothing is known of any more.
-priv fn Library.sweep(mut l: Library) { l.entries.retain({ e => e.saved || !e.watches.is_empty() }) }
+fn Library.sweep(mut l: Library) { l.entries.retain({ e => e.saved || !e.watches.is_empty() }) }
 
 pub fn Library.watch(l: Library, id: str, video: str) -> Option<Watch> {
     let .Some(i) = l.entry(id) else { return .None }
@@ -217,7 +223,8 @@ pub fn Library.saved(l: Library) -> Vec<Title> {
 /// Everything that was watched, the latest first.
 pub fn Library.history(l: Library) -> Vec<Going> {
     let out: Vec<Going> = []
-    for e in l.entries { for w in e.watches { out.push(Going { title: e.title.clone(), watch: w.clone() }) } }
+    // One that is only up next was not watched yet.
+    for e in l.entries { for w in e.watches { if w.finished || w.position > 0.0 || !w.begun { out.push(Going { title: e.title.clone(), watch: w.clone() }) } } }
     out.sort_by { a, b => b.watch.at.cmp(a.watch.at) }
     out
 }

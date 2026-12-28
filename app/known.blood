@@ -29,3 +29,6 @@ priv fn add_fitting(mut out: Vec<(u64, bloodstream.core.Title)>, t: bloodstream.
     let n = fits_name(t.name, words)
     if n > 0 && !out.any({ o => o.1.id == t.id }) { out.push((n, t.clone())) }
 }
+
+/// The add-on that knows most about a title: the first with lists, since all others only borrow its names.
+pub fn App.home_of(a: App, t: bloodstream.core.Title) -> str { if !t.from.is_empty() { return t.from.clone() }; let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }

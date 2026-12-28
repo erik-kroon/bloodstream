@@ -1,0 +1,19 @@
+/// The secret in a file that only the person can open, where there is no Keychain.
+namespace bloodstream.safe
+
+/// Only its owner may read and write it.
+priv const MINE: u32 = 0o600
+
+pub layer Safe.File(move path: str): Safe needs { std.os.Libc, std.sys.Fs } {
+    fn read() -> Option<str> {
+        let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(path, 4000)
+        let .Some(bytes) = move read else { return .None }
+        let text: Option<str> = try bytes.to_str()
+        if text is .Some(t) && !t.is_empty() { .Some(t.clone()) } else { .None }
+    }
+
+    // It is made with these rights, and not given them afterwards, so nobody else can ever read it.
+    fn keep(secret: str) -> bool { (try std.os.replace_file_bytes_with_mode(std.bytes.of_str(path), std.bytes.of_str(secret), .Synced, MINE)) is .Ok(_) }
+
+    fn forget() { let _ = (try std.sys.Fs.remove(path)).is_ok() }
+}

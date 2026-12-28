@@ -1,0 +1,59 @@
+/// The secret in the Keychain of a Mac.
+namespace bloodstream.safe
+
+@target(os: "macos")
+pub shareable extern service Vault {
+    priv fn add(what: mackit.base.Ref, out: u64) -> i32 = "SecItemAdd"
+    priv fn find(what: mackit.base.Ref, mut out: u64) -> i32 = "SecItemCopyMatching"
+    priv fn remove(what: mackit.base.Ref) -> i32 = "SecItemDelete"
+    @objc("dataUsingEncoding:") priv fn data_of(text: mackit.base.Ref, encoding: u64) -> Option<mackit.base.Ref>
+}
+
+/// `NSUTF8StringEncoding`
+priv const UTF8: u64 = 4
+
+/// No secret is longer.
+priv const LONGEST: u64 = 4000
+
+/// Which one it is. The words are what macOS calls `kSecClass`, `kSecAttrService` and `kSecAttrAccount`. The names are what somebody finds in
+/// the app Keychain Access.
+priv fn named(service: str, account: str) -> mackit.base.Ref needs { mackit.base.Cf } {
+    let d = mackit.base.dictionary()
+    for (key, value) in [("class", "genp"), ("svce", service.clone()), ("acct", account.clone())] { d.set(mackit.base.pooled(value), mackit.base.pooled(key)) }
+    d
+}
+
+pub layer Safe.Keychain(move service: str, move account: str): Safe needs { Vault, mackit.base.Cf } {
+    fn read() -> Option<str> {
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        let what = named(service, account)
+        // `kSecReturnData`
+        what.set(mackit.base.flag(true), mackit.base.pooled("r_Data"))
+        let found: u64 = 0
+        if Vault.find(what, mut found) != 0 { return .None }
+        let .Some(data) = mackit.base.ref_if(found) else { return .None }
+        defer mackit.base.Cf.release(data)
+        let len = mackit.base.Cf.data_len(data)
+        if len == 0 || len > LONGEST { return .None }
+        let .Some(at) = mackit.base.Cf.data_at(data) else { return .None }
+        try std.text.from_utf8(at.bytes(len))
+    }
+
+    fn keep(secret: str) -> bool {
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        let what = named(service, account)
+        let _ = Vault.remove(what)
+        let .Some(data) = Vault.data_of(mackit.base.pooled(secret), UTF8) else { return false }
+        // `kSecValueData`
+        what.set(data, mackit.base.pooled("v_Data"))
+        Vault.add(what, 0) == 0
+    }
+
+    fn forget() {
+        let pool = mackit.base.Cf.push()
+        defer mackit.base.Cf.pop(pool)
+        let _ = Vault.remove(named(service, account))
+    }
+}

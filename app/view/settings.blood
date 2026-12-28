@@ -21,6 +21,7 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
             draw_watching(a, mut v, wide)
             draw_look(a, mut v, wide)
             draw_room(a, mut v, wide)
+            draw_stremio(a, mut v, wide)
             draw_carrying(a, mut v, wide)
             draw_addons(a, mut v, wide)
             draw_version(a, mut v, wide)

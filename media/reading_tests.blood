@@ -92,5 +92,6 @@ test "a sound called mp4a is what its esds says, and DTS in it is not taken for 
 
 test "an MP4 says what kinds of sound it has, and which of them macOS plays" {
     assert sounds_in(moov_of("soun", "dtsc")) == ["dtsc"] && sounds_in(moov_of("soun", "mp4a")) == ["mp4a"] && sounds_in(moov_of("vide", "avc1")).is_empty()
+    assert pictures_in(moov_of("vide", "hev1")) == ["hev1"] && pictures_in(moov_of("soun", "mp4a")).is_empty()
     assert !plays_sound("dtsc") && !plays_sound("mlpa") && plays_sound("mp4a") && plays_sound("ec-3")
 }

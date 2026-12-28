@@ -15,7 +15,7 @@ priv const AHEAD_SECONDS: f64 = 75.0
 priv const AHEAD_BEHIND: f64 = 0.03
 
 /// Hands the episodes out from a second engine, and has the first engine change from one to the next. Whether the next one played.
-fn change_trial(program: str, folder: str, a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+fn change_trial(program: str, folder: str, a: Ask, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let home = std.path.join(folder, "seeder")
     let films = std.path.join(home, "films")
     let made: Vec<bloodstream.engine.host.Made> = []
@@ -70,7 +70,7 @@ priv fn own_of(film: str, films: str, piece_mb: u64) -> bloodstream.engine.host.
 
 /// Starts the first engine, which knows the second as its one peer: through a slow peer with `--slow`. `given` is what the second
 /// engine hands out, and its port.
-priv fn through_peer(program: str, folder: str, given: (Vec<bloodstream.engine.host.Made>, u16), a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn through_peer(program: str, folder: str, given: (Vec<bloodstream.engine.host.Made>, u16), a: Ask, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let (made, seeder) = given
     if a.slow_kbps == 0 { return watch_change(program, folder, [m.link("127.0.0.1:$seeder") for m in made], a, log)? }
     let listener = io(try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {}))?
@@ -96,7 +96,7 @@ priv fn through_peer(program: str, folder: str, given: (Vec<bloodstream.engine.h
 }
 
 /// The first engine and the relay, as the app has them, and the change between the episodes in `links`.
-priv fn watch_change(program: str, folder: str, links: Vec<str>, a: Ask, log: Log) -> bool needs { std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn watch_change(program: str, folder: str, links: Vec<str>, a: Ask, log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Host, std.os.Libc, std.tasks.Tasks, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let home = std.path.join(folder, "engine")
     let child = io(try bloodstream.engine.host.start_trial(program, home, std.path.join(home, "films"), bloodstream.engine.host.Trial {}))?
     let e = bloodstream.engine.Engine.at(home)
@@ -117,7 +117,7 @@ priv fn watch_change(program: str, folder: str, links: Vec<str>, a: Ask, log: Lo
 
 /// The first episode near its end, what `Job.Ahead` fetches when `how.0` says so, and after `how.1` seconds the next episode as the
 /// app opens it. Says how long the change took.
-priv fn episodes(relay: bloodstream.relay.Relay, e: bloodstream.engine.Engine, links: [str], how: (bool, f64), log: Log) -> bool needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
+priv fn episodes(relay: bloodstream.relay.Relay, e: bloodstream.engine.Engine, links: [str], how: (bool, f64), log: Log) -> bool needs { bloodstream.relay.Pages, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio, bloodstream.engine.Sockets, bloodstream.player.Native, bloodstream.sound.Codecs } fails { Stop } {
     let (ahead, wait) = how
     let first_t = known(e, links[0], log)?
     let films = episodes_in(first_t)

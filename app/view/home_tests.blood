@@ -230,3 +230,35 @@ test "Films opened before any add-on answered fills as soon as one does" {
     assert a.films is .Some(r) && r.load == .Waiting
     assert a.jobs.any({ j => j is .List { spot, .. } && spot == .Films })
 }
+
+test "what somebody goes on with can be taken out, at the top, on its poster and with a key" {
+    let a = sample_of("home-new")
+    a.height = 1700.0
+    let home = page_node().child("home")
+    let card = home.child("rows").child("going").child("posters").index(0)
+    let sign = card.child("top").child("corner").child("drop")
+    let all = a.onward()
+    let w = window_on(a)
+    // The keys go from poster to poster, so the sign is there only for the pointer.
+    a.pick = card
+    drawn_again(mut w, a)
+    assert !in_sight(w, sign)
+    a.pointed = true
+    drawn_again(mut w, a)
+    assert in_sight(w, sign)
+    w.input_with(mut a, .Activate { id: sign }, draw, hearing)
+    assert a.onward().len() + 1 == all.len() && !a.onward().any({ o => o.title.id == all[1].title.id })
+    drawn_again(mut w, a)
+    w.input_with(mut a, .Activate { id: home.child("hero").child("words").child("buttons").child("drop") }, draw, hearing)
+    assert a.onward().len() + 2 == all.len() && !a.onward().any({ o => o.title.id == all[0].title.id })
+    // The key goes by the pick, also while the search field has the focus, as it nearly always has.
+    let next = a.onward()[0].clone()
+    a.means = .Some(.Open(next.title.clone()))
+    drawn_again(mut w, a)
+    w.input_with(mut a, .Focus { id: ui.key("root").child("window").child("side").child("search").child("field") }, draw, hearing)
+    w.input_with(mut a, .Key { key: .Backspace, mods: ui.Mods { cmd: true } }, draw, hearing)
+    assert !a.onward().any({ o => o.title.id == next.title.id })
+    // What is not there has nothing to take out.
+    a.means = .Some(.Open(a.rows[0].titles[3].clone()))
+    assert a.drop_meant() is .None
+}

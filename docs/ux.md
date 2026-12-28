@@ -21,7 +21,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 ## Screen by screen
 
-**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. A show with a new episode comes right after what they are in the middle of, which keeps the first place. A show that waits for its next episode stands last and says when that comes, and pressing it opens its page. One that they have seen all of is not there. What add-ons tell while somebody chooses on Home shows once they come back to it. The rows below turn when an arrow goes past their end.
+**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. A show with a new episode comes right after what they are in the middle of, which keeps the first place. A show that waits for its next episode stands last and says when that comes, and pressing it opens its page. One that they have seen all of is not there. Whatever is there can be taken out: with Remove at the top, with the sign on a poster under the pointer, or with Command-Backspace. Nothing is asked, since nothing is lost: it is not marked as seen, the place in it stays, and playing it brings it back. What add-ons tell while somebody chooses on Home shows once they come back to it. The rows below turn when an arrow goes past their end.
 
 **Films and Shows.** The pick is on the first poster. The lists and genres are above it.
 
@@ -29,13 +29,15 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **A title.** The pick is on Play. A show has its episodes right below, before who made it, since that is what one comes for, and the next one burns. An episode is one thing to press, not a row of buttons. Where there is nothing to play yet, Play is grey and says when there will be, and the pick is on Save. A film has Keep among its buttons, and an episode has it as a sign beside Seen. Let it go asks in place.
 
-**Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is one of a sensible size for its length that many people have; Settings can make it the smaller ones, or the best picture that comes without a stop on this line. What was watched before goes on from the source it played from, or that somebody picked for it: that one is the pick, stands first and says Last time. Whoever picked one for an episode gets the next one from the same people, and it says Like the last one. Only a film from a cinema gives way to a real release. Command-Return opens and closes the list.
+**Choosing a source.** The best one is the pick, so Return without reading anything is right. Of the quality that was asked for that is one of a sensible size for its length that many people have; Settings can make it the smaller ones, or the best picture that comes without a stop on this line. What was watched before goes on from the source it played from, or that somebody picked for it: that one is the pick, stands first and says Last time. Whoever picked one for an episode gets the next one from the same people, and it says Like the last one. Only a film from a cinema gives way to a real release. What a debrid service has already says Cached, and goes before what is still to be fetched, also in another quality: whoever presses Play wants to watch now. For the same reason the same people’s next episode gives way to one that is cached, when theirs is not. Each source has three lines, here and in the menu over a film: what one gets, with Cached and the language as marks when it is not only the one they hear, and the size at the right; its own name, which tells it from others like it; and where it is from, before all else there is to say. Command-Return opens and closes the list.
 
 **Live.** This page is there only for somebody who added an add-on with live channels or events, or a channel list; Bloodstream brings none. A channel plays as soon as it is pressed, since there is nothing to read about first, and Command-Return opens its page. It has no bar and no ten seconds each way: it happens now, and says so.
 
 **Library.** What is kept for a trip, then what was saved, then what was watched. Return on something kept or half seen plays it, and Command-Return opens its page.
 
 **Settings.** One page. A few choices show side by side, many of them once they are asked for.
+
+**Stremio.** One row in Settings, which says how it stands. To sign in replaces the library here, so the first press asks, in place, and the second opens Stremio's page in the browser. Nothing is replaced until all of the other library has come and was read. When there is nothing in it, the row asks once more before it empties this one. Whatever goes wrong is said in the same row, and the library stays as it was. What changed there comes in every five minutes, but nothing on Home moves while somebody presses things there. An episode that is up next at Stremio is under Continue Watching as “Next is S1 E3”.
 
 **A new version.** It is looked for when the app opens and every few hours, and at once when somebody presses Look now in Settings, which says what came of it. The line moves what is under it, so it does not come while somebody presses things on Home: it waits until they have not for half a minute, or went elsewhere. One quiet line on Home, under the title at the top, and the pick stays on Play. The button says how far it is. It never updates by itself, and waits while a film is open.
 
@@ -84,6 +86,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 | Command-, | Settings |
 | Command-S | save to the library, or take it out |
 | Command-E | seen, or not seen |
+| Command-Backspace | on Home, take it out of what they go on with |
 
 While a film plays:
 

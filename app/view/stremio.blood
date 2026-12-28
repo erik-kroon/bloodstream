@@ -1,0 +1,49 @@
+/// The account at Stremio in the settings: one row, which says how it stands and what can be done about it.
+namespace bloodstream
+
+priv fn draw_stremio(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let ink = a.ink()
+    group(mut v, "stremio", "Stremio", ink) { mut v =>
+        let said = a.stremio_words()
+        match a.stremio.step {
+            .Out => draw_signing_in(a, mut v, said, wide)
+            .Asking => stremio_row(mut v, said, [("no", "Cancel", .Cancel)], wide, ink)
+            .Waiting => stremio_row(mut v, said, [("no", "Cancel", .Cancel), ("page", "Open the page again", .OpenPage)], wide, ink)
+            .Getting => stremio_row(mut v, said, [], wide, ink)
+            .Empty => stremio_row(mut v, said, [("no", "Keep mine", .Cancel), ("yes", "Empty mine", .EmptyMine)], wide, ink)
+            .In => stremio_row(mut v, said, [("out", "Sign out", .SignOut)], wide, ink)
+        }
+    }
+}
+
+/// Before the first press goes through it says what that replaces, in place.
+priv fn draw_signing_in(a: App, mut v: ui.View<Msg>, said: (str, str), wide: f32) {
+    let ink = a.ink()
+    let (asking, label) = (a.sure == .SignIn, "Sign in…")
+    action_row(mut v, "row", said, (wide, if asking { 0.0 } else { button_width(mut v, label, false) + 4.0 }), ink) { mut v => if !asking { button(mut v, "in", .None, label, .Plain, ink, .Sure(.SignIn)) } }
+    if asking {
+        v.row("sure", ui.Box { pad: ui.Insets { left: INSIDE, right: INSIDE, bottom: 14.0 } }) { mut v => ask(mut v, "ask", "Replace your library on $HERE?", "Replace it", ink, .Stremio(.SignIn)) }
+    }
+}
+
+/// The row with its buttons, each with its key, its words and what it does.
+priv fn stremio_row(mut v: ui.View<Msg>, said: (str, str), buttons: [(str, str, StremioWish)], wide: f32, ink: Ink) {
+    // As far from the edge as the buttons of the other groups.
+    let beside: f32 = 4.0
+    for b in buttons { beside += button_width(mut v, b.1, false) + (if beside > 4.0 { 8.0 } else { 0.0 }) }
+    action_row(mut v, "row", said, (wide, beside), ink) { mut v =>
+        v.row("buttons", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v => for b in buttons { button(mut v, b.0, .None, b.1, .Plain, ink, .Stremio(b.2)) } }
+    }
+}
+
+/// What the row is called, and what it says.
+priv fn App.stremio_words(a: App) -> (str, str) {
+    match a.stremio.step {
+        .Out => ("Your Stremio library", if a.stremio.said.is_empty() { "Brings what you saved there, and what you are in the middle of. It takes the place of your library here, and what is marked as seen here is forgotten." } else { a.stremio.said.clone() })
+        .Asking => ("Your Stremio library", "Asking Stremio for its page to sign in…")
+        .Waiting => ("Sign in on Stremio’s page", "It is open in your browser. Bloodstream waits for you, and never sees your password.")
+        .Getting => ("Your Stremio library", "It is on its way…")
+        .Empty => ("That Stremio library is empty", "Nothing is saved there, and you are in the middle of nothing. To go on empties your library here as well.")
+        .In => ("You are signed in", "What you change in Stremio changes here too, after a few minutes. What you change here does not go to Stremio yet.")
+    }
+}

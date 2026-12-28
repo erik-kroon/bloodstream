@@ -32,7 +32,7 @@ priv fn hang_up(port: u16, say: str) needs { std.sys.Net } {
 }
 
 test "callers that hang up while the engine waits hold no worker" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         // The path of a socket has room for 103 bytes, and the usual temporary folder of a Mac takes most of them.
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
@@ -54,7 +54,7 @@ test "callers that hang up while the engine waits hold no worker" {
 }
 
 test "a caller who says nothing is let go, and a stranger learns nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         // The path of a socket has room for 103 bytes, and the usual temporary folder of a Mac takes most of them.
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
@@ -80,7 +80,7 @@ test "a caller who says nothing is let go, and a stranger learns nothing" {
 }
 
 test "the relay stops at once, while callers wait for the engine" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         // The path of a socket has room for 103 bytes, and the usual temporary folder of a Mac takes most of them.
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
@@ -109,7 +109,7 @@ test "the relay stops at once, while callers wait for the engine" {
 }
 
 test "a film that nobody waits for any more lets go of the engine at once, though the engine would wait a minute" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
         let engine = silent_engine(dir.path())?
@@ -127,7 +127,7 @@ test "a film that nobody waits for any more lets go of the engine at once, thoug
 }
 
 test "listening to a part that never comes gives up once it is not wanted, and a film that is not here gives nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs, Pages.None } {
         let dir = std.test.TempDir.new_in("/tmp", "bs")?
         defer std.test.TempDir.close_quiet(move dir)
         let engine = silent_engine(dir.path())?

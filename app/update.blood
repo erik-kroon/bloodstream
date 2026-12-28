@@ -108,13 +108,13 @@ pub enum Msg {
     /// To the newer version, or to its page: see `renewal.blood`.
     Renew
     LookForNew
+    Stremio(StremioWish)
     // The keys: see `pick.blood`
     Step(Way)
     Press
-    /// Command-Return, Command-S and Command-E, for whatever is picked.
+    /// Command-Return, Command-S, Command-E and Command-Backspace, for whatever is picked.
     PressOther
-    SavePicked
-    SeenPicked
+    SavePicked, SeenPicked, DropPicked
     /// Asks before something is deleted, or answers no.
     Sure(Sure)
     // The library
@@ -172,6 +172,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PressOther => if a.other() is .Some((_, m)) { a.hear(m) }
         .SavePicked => if a.meant() is .Some((t, _)) { a.hear(.Save(t)) }
         .SeenPicked => if a.seen_meant() is .Some(m) { a.hear(m) }
+        .DropPicked => if a.drop_meant() is .Some(t) { a.let_be(t) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
         .Play { title, video } => { a.float.on = false; a.watch_video(title, video) }
         .PlayOn(t) => { a.open_title(t); if !a.desk.is_empty() { a.desk[0].plays = true; a.play_on() } }
@@ -238,6 +239,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .EmptyFolder => { a.jobs.push(.Empty); a.tell("The films are being removed.") }
         .Renew => a.renew()
         .LookForNew => a.look_for_new()
+        .Stremio(w) => a.wish_stremio(w)
         .Sure(s) => a.sure = s
         .Shelve(s) => a.shelf = s
         .OnlyQuality(q) => if !a.desk.is_empty() { a.desk[0].only = q }
@@ -406,9 +408,6 @@ priv fn App.set_desk(mut a: App, t: bloodstream.core.Title) {
     // So that Play has its sources at once.
     if !(t.kind is .Series) { a.ask_desk(t.id) }
 }
-
-/// The add-on that knows most about a title: the first with lists, since all others only borrow its names.
-pub fn App.home_of(a: App, t: bloodstream.core.Title) -> str { if !t.from.is_empty() { return t.from.clone() }; let all = a.addons({ x => x.catalogs }); if all.is_empty() { bloodstream.core.Addon.defaults()[0].base.clone() } else { all[0].base.clone() } }
 
 priv fn App.ask_desk(mut a: App, video: str) {
     let t = a.desk[0].title.clone()
@@ -580,6 +579,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Copy(read) => a.take_copy(read)
         .KeptWords { video, hash, language } => a.take_kept_words(video, hash, language)
         .Renewal(d) => a.take_renewal(d)
+        .Stremio(d) => a.take_stremio(d)
         .Marks { show, marks } => a.take_marks(show, marks)
         .Trouble(why) => a.tell(why)
     }

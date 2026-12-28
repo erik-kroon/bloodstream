@@ -153,7 +153,7 @@ test "sources can be narrowed to a quality and to a language" {
     a.hear(.OnlyQuality(.None))
     a.hear(.OnlyHeard("spa"))
     let spanish = shown_sources(a)
-    assert !spanish.is_empty() && spanish.all({ i => heard_words(a.desk[0].sources[i].facts, "eng") == "In Spanish" })
+    assert !spanish.is_empty() && spanish.all({ i => heard_words(a.desk[0].sources[i].facts, "eng") == "Spanish" })
     a.hear(.OnlyHeard("eng"))
     assert shown_sources(a).all({ i => a.desk[0].sources[i].facts.tongues.may_have("eng") })
 }
@@ -161,7 +161,15 @@ test "sources can be narrowed to a quality and to a language" {
 test "a source says in plain words what one gets" {
     let s = bloodstream.core.Source { name: "Night.of.the.Living.Dead.1968.1080p.SPANISH.WEB.x264.mkv", from: "Torrentio", hash: "h", seeders: .Some(1) }
     s.facts = bloodstream.core.Facts.from_name(s.name)
-    assert source_about_words(s, "eng") == "1 person has it  ·  In Spanish  ·  From Torrentio"
-    assert source_about_words(bloodstream.core.Source { name: "x", url: "https://a/x.mp4" }, "eng") == "Plays straight from the web"
-    assert source_about_words(bloodstream.core.Source { name: "x", hash: "h", seeders: .Some(0) }, "eng") == "Nobody has it right now"
+    assert source_about_words(s) == "Torrentio  ·  MKV  ·  1 person has it"
+    assert source_about_words(bloodstream.core.Source { name: "x", from: "Web", url: "https://a/x.mp4" }) == "Web  ·  MP4"
+    assert source_about_words(bloodstream.core.Source { name: "x", hash: "h", seeders: .Some(0) }) == "Nobody has it right now"
+}
+
+test "a mark says which language a source is in, when it is not only the person's own" {
+    let of: fn(str) -> str = { name => heard_words(bloodstream.core.Facts.from_name(name), "eng") }
+    assert of("Film.2021.1080p.WEB") == "" && of("Film.2021.FRENCH.1080p.WEB") == "French" && of("Film.2021.MULTI.FRENCH.1080p.WEB") == "French"
+    assert of("Film 1080p MULTI 🇬🇧 / 🇮🇹") == "English, Italian"
+    // Several, and nobody says which.
+    assert of("Film.2021.MULTI.1080p.WEB") == "Multilingual"
 }

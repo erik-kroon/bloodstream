@@ -35,6 +35,11 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.7, and this came after it. To have it now, build it yourself.
 
+- **What a debrid service has already is marked “Cached”,** and Play takes it first.
+- **Take something out of Continue Watching** without marking it as seen.
+- **Your Stremio library,** if you sign in to Stremio in Settings.
+- **An MKV at a web address plays on a Mac,** as those of a debrid service are.
+- **Films in H.265 that only had sound have their picture too:** some MP4s name it in a way that macOS does not take.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 
 ### Linux
@@ -78,10 +83,11 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 <img src="docs/images/sources.png" width="49%" alt="Choosing a source: four of them with their picture, size and how many people have it, the best one lit">
 </p>
 
-- **Go on where you stopped.** Home begins with what you were in the middle of, and says how much is left. Return goes on with it.
+- **Go on where you stopped.** Home begins with what you were in the middle of, and says how much is left. Return goes on with it. **Remove** takes it off that list and keeps your place.
 - **Browse** what is popular in films and shows, by list and by genre. The page of a title says what it is about and who made it, and shows more like it.
 - **The best source, picked for you.** In the quality and the language you chose, Bloodstream takes a file of a sensible size that many people have: some 3 to 5 GB for a film of two hours in 1080p, and 1 to 2 GB for an episode of 45 minutes, or less in H.265. Would you rather have small files, or the best picture that your connection carries? Choose it in **Settings**. How fast your connection is, it learns from the films you watch.
-- **Or pick it yourself.** Every source says in plain words what you get: the picture, the size, and how many people have it. You can narrow them to a quality or a language.
+- **What is there already goes first.** An add-on that goes through a debrid service, such as TorBox or Real-Debrid, says which files that service has. Those are marked **Cached**, and Play takes one of them before any that has to be fetched, also when that one has the better quality. One that does not play on your computer, or is not in your language, still comes later. When the service sends a short clip in the place of the film, the next source is tried.
+- **Or pick it yourself.** Every source says in plain words what you get: the picture, the size, the language when it is not only yours, its own name, and how many people have it. The list over a film says the same. You can narrow them to a quality or a language.
 - **Change the quality while you watch.** Press Q or the HD button, and the film goes on from the same place. If the other quality does not play, you are back where you were.
 - **A source that does not play is no dead end.** The next one is tried by itself. So it is with a fake that is only a still picture as long as the film.
 - **The same source the next time.** A film or an episode goes on from the source it played from last, or that you picked for it, also when another one is better. Pick one for an episode, and the next episode comes from the same people’s release, if they have one.
@@ -152,6 +158,12 @@ This is new. A film has played on one Chromecast so far, and with AirPlay on one
 - **Filter and sort** by films or shows, seen or not, name, year and rating.
 - **Take it along.** Settings save a copy into one file, and bring one in on another computer. The two are joined, and nothing that is there is lost. The file has the addresses of your add-ons in it, so keep it to yourself.
 
+### Your Stremio library
+
+Sign in to Stremio in **Settings**, and what you saved there and what you are in the middle of is here too. You sign in on Stremio's own page in your browser, so Bloodstream never sees your password.
+
+**The first time, it takes the place of your library here,** and what is marked as seen here is forgotten. Bloodstream asks before that, and keeps your old library as a file beside the new one. After that, what you change in Stremio changes here within some minutes. What you change here does not go to Stremio yet. Your add-ons and settings stay as they are.
+
 ### For a trip
 
 Press **Keep** on a film or an episode, and all of it comes to your computer while Bloodstream is open, also when you watch nothing. It then plays without a network, from where you were, with its subtitles. What you keep is never tidied away, and does not count toward the room for films. **Let it go** deletes it. What you watch always comes first, and 5 GB of your disk stay free.
@@ -199,6 +211,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | Command-Return | Play a poster right away, or choose the source of a title or an episode |
 | Command-1 to 4 | Home, Films, Shows, Library |
 | Command-S, Command-E | Save it, or mark it as seen |
+| Command-Backspace | Take it out of Continue Watching |
 | Command-, | Settings |
 
 | While a film plays | |
@@ -228,7 +241,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
-- An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
+- An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it, whether it comes from other people or from a web address.
 - macOS does not play DTS, Dolby TrueHD and MP2 in a film. Bloodstream reads them itself, and hands them on as FLAC.
 - AV1 needs a Mac that decodes it: one with an M3 chip or later.
 
@@ -253,7 +266,7 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 
 ## What leaves your computer
 
-Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
+Bloodstream has no account of its own and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that.
@@ -262,6 +275,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.
 - **To a channel list and its channels,** if you add one: the server of the list is asked for the whole list, and that of a channel hears that you watch it. macOS tells it the version of your system and your language as well. The pictures of the channels come from wherever the list says. Channels whose address begins with `http://` are not encrypted, so others on the way can see which one it is.
 - **To IntroDB,** when you watch a show, and no more than once a week: the whole list of where intros and credits are is fetched, so nobody hears which show it is for. **Never** under “Skip intros and credits” in **Settings** turns that off.
+- **To Stremio,** only if you sign in there: the key that stands for your account, when you open Bloodstream and every five minutes while it is open, to ask what changed in your library. What you watch here is not sent.
 - **To GitHub,** when you open Bloodstream, and every few hours while it is open: the question whether there is a new version, without saying who asks. You can turn that off in **Settings**.
 
 The add-ons are asked over an encrypted connection, without cookies, and are not told who you are, which languages you use, or which app asks.
@@ -274,9 +288,10 @@ The add-ons are asked over an encrypted connection, without cookies, and are not
 - **The list of intros and credits:** `~/Library/Caches/Bloodstream/intros.csv.gz`
 - **The last answer about new versions:** `~/Library/Caches/Bloodstream/renewal`
 - **Subtitles it made, and what it listens with:** `~/Library/Caches/Bloodstream/listening`
-- **Your library and settings:** `~/Library/Application Support/Bloodstream`
+- **Your library and settings:** `~/Library/Application Support/Bloodstream`. What Stremio last said of your library there is beside them, in `stremio.json`.
+- **The key to your Stremio account:** in the Keychain, as “Bloodstream”, until you sign out. On Linux it is a file that only you can read, `~/.local/share/bloodstream/stremio.key`.
 
-To remove Bloodstream completely, move it to the Bin, along with those folders.
+To remove Bloodstream completely, sign out of Stremio if you signed in, and move it to the Bin, along with those folders.
 
 ## How it is made
 

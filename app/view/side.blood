@@ -80,7 +80,7 @@ priv fn search_field(mut v: ui.View<Msg>, a: App, here: bool) {
         v.on_key(.Tab, ui.Mods { shift: true }, .Step(.Up))
         // They belong to the words while somebody types, and to the pick once it was taken elsewhere.
         if a.typed.value.is_empty() || a.among { v.on_key(.Left, plain, .Step(.Left)); v.on_key(.Right, plain, .Step(.Right)) }
-        if a.typed.value.is_empty() { v.on_key(.Space, plain, .Press); v.on_key(.Backspace, plain, .Back) }
+        if a.typed.value.is_empty() { v.on_key(.Space, plain, .Press); v.on_key(.Backspace, plain, .Back); v.on_key(.Backspace, ui.Mods { cmd: true }, .DropPicked) }
         // It has the focus nearly always, which is nothing to point out.
         v.rect("no ring", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { focus_for: v.scope_id().child("field") }) })
         v.row("glass", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.faint) }
