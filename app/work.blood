@@ -219,10 +219,11 @@ priv fn open_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, sou
 }
 
 priv fn opening_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, source: bloodstream.core.Source, voice: (str, Option<u64>), try_number: u64) -> (u32, bloodstream.relay.Playable) needs { bloodstream.relay.Pages, bloodstream.engine.Sockets, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, bloodstream.sound.Codecs } fails { bloodstream.relay.Trouble } {
-    // An address plays as it is, but for an MKV, which macOS does not open there: the relay reads that a piece at a time, and repacks it.
+    // An address plays as it is, but for an MKV, which macOS does not open there, and an MP4 that it shows no picture of: the relay reads those a
+    // piece at a time, and repacks them.
     if source.hash.is_empty() {
         if !source.url.starts_with("https://") && !source.plain { fail .Away }
-        if !WHOLE && source.may_be_matroska() && relay.prepare_page((source.url.clone(), source.headers), source.bytes, voice, { => hands.wants(try_number) })? is .Some(p) { return (0, p) }
+        if !WHOLE && source.may_need_repacking() && relay.prepare_page((source.url.clone(), source.headers), source.bytes, voice, { => hands.wants(try_number) })? is .Some(p) { return (0, p) }
         return (0, bloodstream.relay.Playable { key: source.url.clone(), url: source.url.clone(), headers: source.headers.clone() })
     }
     let e = tools.engine

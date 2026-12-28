@@ -52,25 +52,28 @@ fn first(bytes: [u8], b: Atom, name: str) -> Option<Atom> {
 }
 
 /// The kinds of sound in a `moov` box, `bytes` beginning with it: "mp4a", "ac-3", "dtsc".
-pub fn sounds_in(bytes: [u8]) -> Vec<str> {
-    let out: Vec<str> = []
+pub fn sounds_in(bytes: [u8]) -> Vec<str> { [if e.0 == "mp4a" { mp4a_kind(bytes, e.1) } else { e.0.clone() } for e in kinds_in(bytes, "soun")] }
+
+/// The kinds of picture in it: "avc1", "hvc1", "hev1".
+pub fn pictures_in(bytes: [u8]) -> Vec<str> { [e.0.clone() for e in kinds_in(bytes, "vide")] }
+
+/// What the tracks of the kind `handler` in a `moov` box are, each by the first entry that describes it.
+priv fn kinds_in(bytes: [u8], handler: str) -> Vec<(str, Atom)> {
+    let out: Vec<(str, Atom)> = []
     let moov: Option<Atom> = try { .Some(Atom.read(bytes, 0)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
     let .Some(m) = moov else { return out }
     for trak in inside(bytes, m) {
         if trak.kind != kind_of("trak") { continue }
         let .Some(mdia) = first(bytes, trak, "mdia") else { continue }
-        // The handler says what a track is: it is "soun" in the twelve bytes after the head of its box.
+        // The handler says what a track is: it is "soun" or "vide" in the twelve bytes after the head of its box.
         let .Some(hdlr) = first(bytes, mdia, "hdlr") else { continue }
-        if hdlr.from + 12 > bytes.len() || be(bytes, hdlr.from + 8, 4).to_u32() != kind_of("soun") { continue }
+        if hdlr.from + 12 > bytes.len() || be(bytes, hdlr.from + 8, 4).to_u32() != kind_of(handler) { continue }
         let .Some(minf) = first(bytes, mdia, "minf") else { continue }
         let .Some(stbl) = first(bytes, minf, "stbl") else { continue }
         let .Some(stsd) = first(bytes, stbl, "stsd") else { continue }
-        // Its version, its flags, how many entries, and then the first entry, which is a box of the sound's kind.
+        // Its version, its flags, how many entries, and then the first entry, which is a box of the track's kind.
         let entry: Option<Atom> = try { .Some(Atom.read(bytes[..std.num.min(stsd.to, bytes.len())], stsd.from + 8)?) } catch { Short { } => .None, std.Malformed { .. } => .None }
-        if entry is .Some(e) {
-            let kind = std.text.from_utf8_lossy(bytes[e.at + 4..e.at + 8])
-            out.push(if kind == "mp4a" { mp4a_kind(bytes, e) } else { kind })
-        }
+        if entry is .Some(e) { out.push((std.text.from_utf8_lossy(bytes[e.at + 4..e.at + 8]), e)) }
     }
     out
 }

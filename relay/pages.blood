@@ -122,7 +122,8 @@ priv const REAL_FILM: u64 = 50_000_000
 /// Whether what is at an address, of `size` bytes, can be what the add-on said has `said` bytes. 0 is what nobody knows.
 fn is_stand_in(size: u64, said: u64) -> bool { size > 0 && said >= REAL_FILM && size < said / SHRUNK }
 
-/// Looks at the file at `at.0`, where `at.1` is said besides, and says how to play it when it is one that has to be repacked, as an MKV is.
+/// Looks at the file at `at.0`, where `at.1` is said besides, and says how to play it when it is one that has to be repacked, as an MKV is, and an MP4 of which
+/// macOS would show no picture or play no sound.
 /// Nothing for every other, which the player reads by itself. `said` is how large the add-on says that it is, and `Away` means that something
 /// much smaller is there. `voice` is the language and the sound that were asked for.
 pub fn Relay.prepare_page(r: Relay, at: (str, [(str, str)]), said: u64, voice: (str, Option<u64>), keep: () -> bool) -> Option<Playable> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } fails { Trouble } {
@@ -133,6 +134,12 @@ pub fn Relay.prepare_page(r: Relay, at: (str, [(str, str)]), said: u64, voice: (
     if !keep() { fail .Away }
     let .Some(bytes) = first else { return .None }
     if is_stand_in(Pages.size(key), said) { fail .Away }
-    if !bloodstream.media.is_matroska(bytes) { return .None }
-    .Some(r.prepare_while(Order { hash: key, file: 0, size: Pages.size(key), language: voice.0.clone(), sound: voice.1 }, keep)?)
+    let o = Order { hash: key.clone(), file: 0, size: Pages.size(key), language: voice.0.clone(), sound: voice.1 }
+    if is_mp4(bytes) {
+        // What it holds can be said at its end. When that does not come in time, the player tries it by itself.
+        let found: Option<Option<Vec<u8>>> = try read_moov(r.engine, o, bytes, { => keep() && std.perf.now_ns() < until })
+        if !keep() { fail .Away }
+        if match found { .Some(.Some(moov)) => plays_as_it_is(moov), _ => true } { return .None }
+    } else if !bloodstream.media.is_matroska(bytes) { return .None }
+    .Some(r.prepare_while(o, keep)?)
 }

@@ -64,8 +64,12 @@ priv fn Source.road(s: Source) -> Road {
 /// Whether it plays here, as far as anybody can tell before.
 pub fn Source.plays_here(s: Source) -> bool { s.facts.plays_here() }
 
-/// Whether there may be an MKV at its address: it says so, or it does not say what it is. Then the first bytes tell.
-pub fn Source.may_be_matroska(s: Source) -> bool { s.url.starts_with("https://") && s.road() is .File && s.facts.container is .Mkv | .Unknown }
+/// Whether what is at its address may have to be repacked: an MKV, or what does not say what it is, and an MP4 unless its name says that it is
+/// in H.264, which always shows. Then its first bytes tell.
+pub fn Source.may_need_repacking(s: Source) -> bool {
+    if !s.url.starts_with("https://") || !(s.road() is .File) { return false }
+    match s.facts.container { .Mkv | .Unknown => true, .Mp4 => s.facts.picture != .H264, .Other => false }
+}
 
 /// How much else would change if this came in the place of `l`, from 0 for nothing. The add-on counts most, then what one hears, and
 /// then how it comes here, since what played that way once does so again.

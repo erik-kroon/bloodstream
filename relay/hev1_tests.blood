@@ -1,0 +1,85 @@
+/// An MP4 at an address whose picture macOS would not show, because of the name that it has there.
+namespace bloodstream.relay
+
+/// A file that a server has, whole.
+priv layer Pages.File(move bytes: Vec<u8>): Pages {
+    fn know(_key: str, _url: str, _extra: [(str, str)]) {}
+    fn size(_key: str) -> u64 { bytes.len() }
+    fn held(_key: str, span: (u64, u64)) -> Option<Vec<u8>> { .Some(bytes.view_of()[std.num.min(span.0, bytes.len())..std.num.min(span.1, bytes.len())].to_vec()) }
+    fn hold(_key: str, _from: u64, _bytes: [u8]) {}
+    fn begin(_key: str, _span: (u64, u64)) -> u64 fails { Hitch } { fail .Late }
+    fn more(_line: u64) -> Option<Vec<u8>> fails { Hitch } { .None }
+    fn hang_up(_line: u64) {}
+    fn go_back(_key: str) -> bool { false }
+}
+
+priv fn numbers(all: [u32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for n in all { out.push_u32_be(n) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn boxed(name: str, inside: [Vec<u8>]) -> Vec<u8> {
+    let long: u64 = 8
+    for b in inside { long += b.len() }
+    let out = numbers([long.to_u32()])
+    out.push_bytes(std.bytes.of_str(name))
+    for b in inside { out.push_bytes(b) }
+    out
+}
+
+/// Six seconds with 25 pictures a second, a whole one every two seconds, which are called `name`. What says so comes at the end, and `sets` is
+/// how many kinds of words for the decoder are beside them.
+priv fn film_called(name: str, sets: u8) -> Vec<u8> {
+    let start = boxed("ftyp", [std.bytes.of_str("isom"), numbers([0])])
+    let setup: Vec<u8> = Vec.filled(27, 1)
+    setup[22] = sets
+    // One kind, with no words in it: the reader steps over it.
+    setup[23] = 33
+    setup[24] = 0
+    setup[25] = 0
+    let picture = boxed(name, [numbers([0, 1, 0, 0, 0, 0, (1280 << 16) | 720]), Vec.filled(50, 0), boxed(if name == "avc1" { "avcC" } else { "hvcC" }, [setup])])
+    let first = (start.len() + 8).to_u32()
+    let table = boxed("stbl", [boxed("stsd", [numbers([0, 1]), picture]), boxed("stts", [numbers([0, 1, 150, 512])]), boxed("stss", [numbers([0, 3, 1, 51, 101])]), boxed("stsc", [numbers([0, 1, 1, 150, 1])]), boxed("stsz", [numbers([0, 100, 150])]), boxed("stco", [numbers([0, 1, first])])])
+    let about = boxed("mdia", [boxed("mdhd", [numbers([0, 0, 0, 12_800, 0, 0])]), boxed("hdlr", [numbers([0, 0]), std.bytes.of_str("vide"), numbers([0, 0, 0])]), boxed("minf", [table])])
+    let head: Vec<u32> = Vec.filled(21, 0)
+    head[0] = 1
+    head[3] = 1
+    head[19] = 1280 << 16
+    head[20] = 720 << 16
+    let moov = boxed("moov", [boxed("mvhd", [numbers([0, 0, 0, 1000, 6000, 0, 0, 0])]), boxed("trak", [boxed("tkhd", [numbers(head)]), about])])
+    let out = start.clone()
+    out.push_bytes(boxed("mdat", [Vec.filled(15_000, 7)]))
+    out.push_bytes(moov)
+    out
+}
+
+/// What the relay makes of such a film, and how it calls the picture for the player.
+priv fn looked_at(name: str, sets: u8) -> (Result<bool, Trouble>, str) needs { std.sys.Net, std.sys.Random, std.sys.Poll, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+    provide { Pages.File(film_called(name, sets)) } {
+        let opened: Option<(Relay, std.os.Fd)> = try Relay.open(bloodstream.engine.Engine.at("/nowhere"))
+        let .Some((r, listener)) = move opened else { return (.Err(.Away), "") }
+        let made: Result<Option<Playable>, Trouble> = try r.prepare_page(("https://a.example/film.mp4", []), 0, ("eng", .None), { => true })
+        let called = r.films.with_mutex { mut all =>
+            if all.is_empty() { return "" }
+            let words = std.text.from_utf8_lossy(bloodstream.media.opening(all[0].outlets))
+            if words.contains("hvc1") && !words.contains("hev1") { "hvc1" } else { "something else" }
+        }
+        r.release()
+        std.sys.Net.close_quiet(move listener)
+        (match made { .Ok(p) => .Ok(p is .Some(x) && x.url.ends_with("/film.m3u8") && x.length == 6.0), .Err(why) => .Err(why) }, called)
+    }
+}
+
+test "a picture in H.265 that is called hev1 is repacked, and is called hvc1 for the player" {
+    provide { std.sys.Host, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        assert looked_at("hev1", 1) == (.Ok(true), "hvc1")
+    }
+}
+
+test "one that macOS shows goes to the player as it is, and one that nobody can decode makes room for another source" {
+    provide { std.sys.Host, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        assert looked_at("hvc1", 1) == (.Ok(false), "") && looked_at("avc1", 1) == (.Ok(false), "")
+        assert looked_at("hev1", 0) == (.Err(.Format), "")
+    }
+}

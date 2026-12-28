@@ -132,13 +132,14 @@ test "the first add-on wins between equals" {
 /// What an add-on has at an address, which nobody says how large it is.
 priv fn from_web(from: str, name: str, url: str) -> Source { Source { name: name.clone(), from: from.clone(), url: url.clone(), facts: Facts { container: Container.from_name(url), ..Facts.from_name(name) } } }
 
-test "an MKV at an address plays like any other, and only what may be one is looked at first" {
+test "an MKV at an address plays like any other, and only what may have to be repacked is looked at first" {
     let mkv = from_web("A", "Film 1080p", "https://a.example/film.mkv")
     let all: Vec<Source> = [from_web("A", "Film 720p", "https://a.example/1280.m3u8"), mkv.clone()]
     Wants {}.rank(mut all)
-    assert all[0].name == "Film 1080p" && mkv.plays_here() && mkv.may_be_matroska()
-    assert from_web("A", "Film", "https://a.example/resolve/12").may_be_matroska()
-    assert !from_web("A", "Film", "https://a.example/film.mp4").may_be_matroska() && !from_web("A", "Film", "https://a.example/list.m3u8?key=1").may_be_matroska() && !source("Film.mkv", 9, 1).may_be_matroska()
+    assert all[0].name == "Film 1080p" && mkv.plays_here() && mkv.may_need_repacking()
+    assert from_web("A", "Film", "https://a.example/resolve/12").may_need_repacking()
+    assert from_web("A", "Film x265", "https://a.example/film.mp4").may_need_repacking() && !from_web("A", "Film x264", "https://a.example/film.mp4").may_need_repacking()
+    assert !from_web("A", "Film", "https://a.example/list.m3u8?key=1").may_need_repacking() && !source("Film.mkv", 9, 1).may_need_repacking()
 }
 
 test "what a service has already goes first, unless it does not play here or is not what one hears" {

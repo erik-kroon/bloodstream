@@ -484,6 +484,13 @@ fn Plan.words_after(p: Plan, e: bloodstream.engine.Engine, after: f64, keep: () 
 /// without any sound plays as it is.
 fn plays_sound(kinds: [str]) -> bool { kinds.is_empty() || kinds.find_index({ k => bloodstream.media.plays_sound(k) }) is .Some(_) }
 
+/// Whether macOS shows a picture of these kinds out of an MP4. H.265 has two names there, "hvc1" and "hev1", for the same picture, and it
+/// takes only the first: of the other one hears the sound and sees nothing. Repacked, it is called by the first.
+fn shows_picture(kinds: [str]) -> bool { !kinds.any({ k => k == "hev1" }) }
+
+/// Whether the player shows and plays an MP4 as it is, by its `moov` box.
+fn plays_as_it_is(moov: [u8]) -> bool { plays_sound(bloodstream.media.sounds_in(moov)) && shows_picture(bloodstream.media.pictures_in(moov)) }
+
 /// The chapters of a file as the player sees them. `zero_ns` is the time of the file that the player counts as 0, and `length` how
 /// long the film is in seconds, or 0 when nobody knows: none begins after the end. A chapter before the beginning begins with it.
 fn chapters_of(markers: [bloodstream.media.Marker], zero_ns: u64, length: f64, language: str) -> Vec<Chapter> {

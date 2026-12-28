@@ -79,15 +79,15 @@ pub fn Relay.prepare(r: Relay, o: Order) -> Playable needs { bloodstream.engine.
 pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, Pages, bloodstream.sound.Codecs } fails { Trouble } {
     let first = piece_while(r.engine, o, (0, FIRST_LOOK), keep)?
     if first.len() < 12 { fail .Damaged }
-    let kind = first.view_of()[4..8]
-    if kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide" {
+    if is_mp4(first) {
         // AVPlayer reads the same box before its first picture, so this costs it no time.
         let found = read_moov(r.engine, o, first, keep)?
         // A player that reads the file by itself gets it whatever is in it.
-        let as_it_is = o.whole || match found { .Some(m) => plays_sound(bloodstream.media.sounds_in(m)), .None => true }
+        let as_it_is = o.whole || match found { .Some(m) => plays_as_it_is(m), .None => true }
         if o.abroad || !as_it_is {
             let .Some(moov) = found else { fail .Format }
             let .Some(mp4) = bloodstream.media.Mp4.read(moov) else { fail .Format }
+            if mp4.header.video() is .Some(v) && !mp4.header.tracks[v].says_how() { fail .Format }
             mp4.header.chapters = bloodstream.media.chapters_in(moov)
             let h = mp4.header.clone()
             return r.keep_film(open_film(r.engine, o, h, .Some(mp4), keep)?, o)
@@ -105,6 +105,13 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
     let header = read_header(r.engine, o, keep)?
     let film = if o.whole { whole_film(o, header) } else { open_film(r.engine, o, header, .None, keep)? }
     r.keep_film(film, o)
+}
+
+/// Whether the first bytes of a file are those of an MP4.
+fn is_mp4(first: [u8]) -> bool {
+    if first.len() < 12 { return false }
+    let kind = first[4..8]
+    kind == b"ftyp" || kind == b"moov" || kind == b"mdat" || kind == b"free" || kind == b"wide"
 }
 
 /// Keeps `film`, to hand out its parts, and says how to play it.
