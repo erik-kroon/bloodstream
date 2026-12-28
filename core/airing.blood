@@ -119,7 +119,7 @@ pub fn Library.followed(l: Library) -> Vec<Title> {
     [l.entries[all[k].1].title.clone() for k in 0..std.num.min(all.len(), FOLLOWED_MOST)]
 }
 
-/// Lets a show be: it leaves what somebody goes on with, and nothing is asked about it any more. Once more follows it again. Says whether
+/// Lets a film or a show be: it leaves what somebody goes on with, and nothing is asked about it any more. Once more follows it again. Says whether
 /// it is followed now.
 pub fn Library.toggle_followed(mut l: Library, id: str) -> bool {
     let .Some(i) = l.entry(id) else { return false }

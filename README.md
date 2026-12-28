@@ -36,6 +36,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 This page describes the newest code. The download is version 0.1.7, and this came after it. To have it now, build it yourself.
 
 - **What a debrid service has already is marked “Cached”,** and Play takes it first.
+- **Take something out of Continue Watching** without marking it as seen.
 - **An MKV at a web address plays on a Mac,** as those of a debrid service are.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 
@@ -80,7 +81,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 <img src="docs/images/sources.png" width="49%" alt="Choosing a source: four of them with their picture, size and how many people have it, the best one lit">
 </p>
 
-- **Go on where you stopped.** Home begins with what you were in the middle of, and says how much is left. Return goes on with it.
+- **Go on where you stopped.** Home begins with what you were in the middle of, and says how much is left. Return goes on with it. **Remove** takes it off that list and keeps your place.
 - **Browse** what is popular in films and shows, by list and by genre. The page of a title says what it is about and who made it, and shows more like it.
 - **The best source, picked for you.** In the quality and the language you chose, Bloodstream takes a file of a sensible size that many people have: some 3 to 5 GB for a film of two hours in 1080p, and 1 to 2 GB for an episode of 45 minutes, or less in H.265. Would you rather have small files, or the best picture that your connection carries? Choose it in **Settings**. How fast your connection is, it learns from the films you watch.
 - **What is there already goes first.** An add-on that goes through a debrid service, such as TorBox or Real-Debrid, says which files that service has. Those are marked **Cached**, and Play takes one of them before any that has to be fetched, also when that one has the better quality. One that does not play on your computer, or is not in your language, still comes later. When the service sends a short clip in the place of the film, the next source is tried.
@@ -202,6 +203,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | Command-Return | Play a poster right away, or choose the source of a title or an episode |
 | Command-1 to 4 | Home, Films, Shows, Library |
 | Command-S, Command-E | Save it, or mark it as seen |
+| Command-Backspace | Take it out of Continue Watching |
 | Command-, | Settings |
 
 | While a film plays | |

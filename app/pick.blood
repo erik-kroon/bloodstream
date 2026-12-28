@@ -157,6 +157,13 @@ pub fn App.seen_meant(a: App) -> Option<Msg> {
     .Some(.Seen { title: t.clone(), video: video.clone(), label: d.episodes[i].short(), seen: !a.has_seen(t.id, video) })
 }
 
+/// What Command-Backspace takes out of Continue Watching: the pick, when it is there. That is on Home, which shows what leaves.
+pub fn App.drop_meant(a: App) -> Option<bloodstream.core.Title> {
+    if a.page != .Section(.Home) { return .None }
+    let (t, _) = a.meant()?
+    if a.onward().any({ o => o.title.id == t.id }) { .Some(t) } else { .None }
+}
+
 pub fn App.has_seen(a: App, id: str, video: str) -> bool { a.library.watch(id, video) is .Some(w) && w.finished }
 
 /// What Return does to the pick, in a word.
@@ -168,6 +175,7 @@ pub fn App.main_word(a: App) -> str {
         .Some(.PlaySource(_)) => "Play this one"
         .Some(.Choose { .. }) | .Some(.Genre(_)) | .Some(.List(_)) | .Some(.OnlyQuality(_)) | .Some(.OnlyHeard(_)) | .Some(.Shelve(_)) | .Some(.Season(_)) | .Some(.Part(_)) => "Choose"
         .Some(.Go(_)) => "Open"
+        .Some(.Follow(_)) if a.page == .Section(.Home) => "Remove"
         .Some(_) => "Press"
         .None => ""
     }
@@ -297,7 +305,7 @@ pub fn App.tend_pick(mut a: App, mut w: ui.Scene<Msg>) -> Errand {
 /// Whether a key said it. What can be said by a key and by a press alike was a key's, unless it is what the lit thing says.
 pub fn App.is_from_keys(a: App, m: Msg) -> bool {
     match m {
-        .Step(_) | .Press | .PressOther | .SavePicked | .SeenPicked | .Typed(_) => true
+        .Step(_) | .Press | .PressOther | .SavePicked | .SeenPicked | .DropPicked | .Typed(_) => true
         .Go(to) => !(a.means is .Some(.Go(x)) && x == to)
         .OpenMenu(to) => !(a.means is .Some(.OpenMenu(x)) && x == to)
         .Back => !(a.means is .Some(.Back))

@@ -34,7 +34,8 @@ pub struct Entry {
     /// file has its own. Nothing until they chose: then it is as Settings say.
     pub captions: str = ""
     pub sound: str = ""
-    /// Of a show: somebody let it be. To watch it again, or to save it, takes that back.
+    /// Somebody let it be: it is not under what they go on with, and their place in it stays. To watch it again takes that back, and to save
+    /// a show does too.
     pub given_up: bool = false
     /// They chose subtitles that are pictures, where there may have been text in the same language.
     pub pictures: bool = false
@@ -158,7 +159,8 @@ pub fn Library.toggle_saved(mut l: Library, title: Title, at: i64) -> bool {
     let on = !l.entries[i].saved
     l.entries[i].saved = on
     l.entries[i].saved_at = if on { at } else { 0 }
-    if on { l.entries[i].given_up = false }
+    // A film is saved for some day, which does not mean that somebody goes on with it now.
+    if on && title.kind is .Series { l.entries[i].given_up = false }
     l.sweep()
     on
 }

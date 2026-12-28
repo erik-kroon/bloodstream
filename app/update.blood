@@ -111,10 +111,9 @@ pub enum Msg {
     // The keys: see `pick.blood`
     Step(Way)
     Press
-    /// Command-Return, Command-S and Command-E, for whatever is picked.
+    /// Command-Return, Command-S, Command-E and Command-Backspace, for whatever is picked.
     PressOther
-    SavePicked
-    SeenPicked
+    SavePicked, SeenPicked, DropPicked
     /// Asks before something is deleted, or answers no.
     Sure(Sure)
     // The library
@@ -172,6 +171,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .PressOther => if a.other() is .Some((_, m)) { a.hear(m) }
         .SavePicked => if a.meant() is .Some((t, _)) { a.hear(.Save(t)) }
         .SeenPicked => if a.seen_meant() is .Some(m) { a.hear(m) }
+        .DropPicked => if a.drop_meant() is .Some(t) { a.let_be(t) }
         .Season(n) => if !a.desk.is_empty() { a.desk[0].season = n; a.desk[0].part = .None }
         .Play { title, video } => { a.float.on = false; a.watch_video(title, video) }
         .PlayOn(t) => { a.open_title(t); if !a.desk.is_empty() { a.desk[0].plays = true; a.play_on() } }

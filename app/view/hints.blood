@@ -55,8 +55,9 @@ priv fn hint(mut v: ui.View<Msg>, ix: u64, said: (str, str), ink: Ink) {
 /// What can be done with the pick: the word, and its key.
 pub fn App.key_hints(a: App) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
+    if a.drop_meant() is .Some(_) { out.push(("Remove", with_command("⌫"))) }
     if a.seen_meant() is .Some(.Seen { seen, .. }) && !a.desk.any({ d => d.listing }) { out.push((if seen { "Mark Seen" } else { "Mark Unseen" }, with_command("E"))) }
-    if a.meant() is .Some((t, _)) && !a.desk.any({ d => d.listing }) { out.push((if a.library.is_saved(t.id) { "Remove" } else { "Save" }, with_command("S"))) }
+    if a.meant() is .Some((t, _)) && !a.desk.any({ d => d.listing }) { out.push((if a.library.is_saved(t.id) { "Unsave" } else { "Save" }, with_command("S"))) }
     if a.other() is .Some((word, _)) { out.push((word, with_command("↵"))) }
     let main = a.main_word()
     if !main.is_empty() { out.push((main, "↵")) }
@@ -66,7 +67,7 @@ pub fn App.key_hints(a: App) -> Vec<(str, str)> {
 /// The name of what is picked, whole, since a poster has no room for a long one, and what is known about it.
 priv fn App.picked(a: App) -> (str, Vec<str>) {
     let title: bloodstream.core.Title = match a.means {
-        .Some(.Open(t)) | .Some(.PlayOn(t)) => t.clone()
+        .Some(.Open(t)) | .Some(.PlayOn(t)) | .Some(.Follow(t)) => t.clone()
         .Some(.Play { title, video }) => {
             if a.page is .Title(_) && !a.desk.is_empty() && a.desk[0].detail is .Some(d) && d.episode(video) is .Some(i) { return ("${d.episodes[i].short()}$AND${d.episodes[i].name}", []) }
             title.clone()

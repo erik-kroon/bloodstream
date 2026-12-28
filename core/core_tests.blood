@@ -319,3 +319,16 @@ test "a source says what kind of file it is, when anything about it does" {
     assert Source { file_name: "disc.m2ts", ..source("Film 1080p", 9, 1) }.file_kind() == "M2TS"
     assert source("Film 1080p WEB H 264-GRP", 9, 1).file_kind() == "" && from_web("A", "Film.v2", "https://a.example/resolve/12").file_kind() == ""
 }
+
+test "a film that is let be leaves what somebody goes on with, keeps its place, and comes back once it plays" {
+    let l = Library {}
+    let film = Title { id: "f", kind: .Movie, name: "Film" }
+    l.note(film, Watch { video: "f", position: 300.0, length: 6000.0, at: 1 })
+    assert l.going().len() == 1 && !l.toggle_followed("f")
+    assert l.going().is_empty() && l.resume_at("f", "f") == 300.0 && l.watch("f", "f") is .Some(w) && !w.finished
+    // To save it for some day does not bring it back.
+    let _ = l.toggle_saved(film, 2)
+    assert l.going().is_empty()
+    l.note(film, Watch { video: "f", position: 400.0, length: 6000.0, at: 3 })
+    assert l.going().len() == 1
+}

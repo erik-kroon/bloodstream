@@ -36,6 +36,7 @@ priv fn page_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Enter, cmd, .PressOther)
     v.key(.Escape, plain, .Back)
     v.key(.Backspace, plain, .Back)
+    v.key(.Backspace, cmd, .DropPicked)
     let letters: Vec<(str, Msg)> = [("[", .Back), ("f", .Go(.Search)), (",", .Go(.Settings)), ("1", .Go(.Home)), ("2", .Go(.Films)), ("3", .Go(.Shows)), ("4", .Go(.Library)), ("s", .SavePicked), ("e", .SeenPicked)]
     for (letter, msg) in move letters { v.key(.Char { ch: letter.byte(0).to_u32() }, cmd, move msg) }
     if a.has_live() { v.key(.Char { ch: '5' }, cmd, .Go(.Live)) }

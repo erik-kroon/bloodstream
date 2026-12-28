@@ -21,7 +21,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 ## Screen by screen
 
-**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. A show with a new episode comes right after what they are in the middle of, which keeps the first place. A show that waits for its next episode stands last and says when that comes, and pressing it opens its page. One that they have seen all of is not there. What add-ons tell while somebody chooses on Home shows once they come back to it. The rows below turn when an arrow goes past their end.
+**Home.** At the top is what they are in the middle of, with how much is left, and Return goes on with it. Only when there is nothing to go on with is it a film to discover. A show with a new episode comes right after what they are in the middle of, which keeps the first place. A show that waits for its next episode stands last and says when that comes, and pressing it opens its page. One that they have seen all of is not there. Whatever is there can be taken out: with Remove at the top, with the sign on a poster under the pointer, or with Command-Backspace. Nothing is asked, since nothing is lost: it is not marked as seen, the place in it stays, and playing it brings it back. What add-ons tell while somebody chooses on Home shows once they come back to it. The rows below turn when an arrow goes past their end.
 
 **Films and Shows.** The pick is on the first poster. The lists and genres are above it.
 
@@ -84,6 +84,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 | Command-, | Settings |
 | Command-S | save to the library, or take it out |
 | Command-E | seen, or not seen |
+| Command-Backspace | on Home, take it out of what they go on with |
 
 While a film plays:
 

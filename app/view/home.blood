@@ -127,7 +127,7 @@ pub fn App.own_pictures(a: App) -> Vec<str> {
     out
 }
 
-/// Go on, or Play for a film, and its page, and the library.
+/// Go on, or Play for a film, and its page, and the library, and the way out of Continue Watching for what is in it.
 priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
     let ink = a.ink()
     let saved = a.library.is_saved(t.id)
@@ -139,6 +139,7 @@ priv fn hero_buttons(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
         if play is .Some((words, m)) { button(mut v, "play", .Some(.Play), words, .Main, ink, m.clone()) }
         button(mut v, "details", .Some(.Info), "Details", if play is .Some(_) { .Plain } else { .Main }, ink, .Open(t.clone()))
         button(mut v, "save", .Some(if saved { .Check } else { .Plus }), if saved { "Saved" } else { "Save" }, .Plain, ink, .Save(t.clone()))
+        if a.going_first() is .Some(_) { button(mut v, "drop", .Some(.Close), "Remove", .Plain, ink, .Follow(t.clone())) }
     }
 }
 
@@ -217,7 +218,10 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: Onward) {
     let lit = ink.lights_ix(v, ix)
     v.col_ix(ix, ui.Box { w: .Fixed { pt: w }, gap: 3.0, style: v.style(ui.Style { radius: ROUND }) }) { mut v =>
         v.on_click(move press)
-        poster_picture(mut v, a, g.title.poster, (w, lit))
+        v.stack("top", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w * 1.5 } }) { mut v =>
+            poster_picture(mut v, a, g.title.poster, (w, lit))
+            v.row("corner", ui.Box { justify: .End, pad: ui.Insets.all(8.0) }) { mut v => if lit == .Soft || ink.lights(v, "drop") == .Soft { drop_button(mut v, a, g.title) } }
+        }
         v.col("bar", ui.Box { pad: ui.Insets.xy(0.0, 3.0) }) { mut v => progress(mut v, "done", w, done, (ink.bright, ink.faint.with_alpha(0.5))) }
         paragraph(mut v, "name", g.title.name, (NAME, ink.text), (w, 2))
         if g.is_new() {
@@ -226,6 +230,17 @@ priv fn going_card(mut v: ui.View<Msg>, ix: u64, a: App, g: Onward) {
                 line(mut v, "about", going_words(g, a.today), (SMALL, ink.text), w - 12.0)
             }
         } else { line(mut v, "about", going_words(g, a.today), (SMALL, ink.faint), w) }
+    }
+}
+
+/// Takes a title out of Continue Watching. It is there only under the pointer, so that the arrows go from poster to poster: the keys have
+/// Command-Backspace for it.
+priv fn drop_button(mut v: ui.View<Msg>, a: App, t: bloodstream.core.Title) {
+    let lit = CINEMA.back.with_alpha(if a.ink().lights(v, "drop") == .Off { 0.72 } else { 0.95 })
+    v.row("drop", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(lit), border: .Some(CINEMA.line), border_w: 1.0, radius: 7.0 }) }) { mut v =>
+        v.on_click(.Follow(t.clone()))
+        v.describe(0, "Remove ${t.name} from Continue Watching")
+        symbol(mut v, "symbol", .Close, CINEMA.text)
     }
 }
 
