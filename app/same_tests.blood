@@ -182,3 +182,24 @@ test "the next episode comes from the people whose release was picked for this o
     play(mut a, t, "e3", [next.clone(), alone])
     assert a.plays_name().ends_with("MANY")
 }
+
+test "the same people's next episode gives way to one that is cached, unless theirs is cached too" {
+    let a = with_two()
+    a.library.keep_kin(a_film(), release_of("Film 1080p WEB-GRP", "a").kin())
+    let (theirs, other) = (release_of("Film 1080p WEB-GRP", "b"), release_of("Film 1080p WEB-ELSE", "c"))
+    let of = (AGAIN.clone(), AGAIN.clone())
+    assert a.which_source([other.clone(), theirs.clone()], of, []) == .Some(1)
+    other.cached = true
+    assert a.which_source([other.clone(), theirs.clone()], of, []) == .Some(0)
+    theirs.cached = true
+    assert a.which_source([other.clone(), theirs.clone()], of, []) == .Some(1)
+}
+
+test "a file that turned out to be an MKV says so in the list from then on" {
+    let a = with_two()
+    let web = bloodstream.core.Source { name: "Film 1080p WEB", url: "https://a.example/1", facts: bloodstream.core.Facts.from_name("Film 1080p WEB") }
+    a.play_from([web])
+    assert a.watch[0].sources[0].file_kind() == ""
+    a.open_now()
+    assert a.watch[0].sources[0].file_kind() == "MKV"
+}

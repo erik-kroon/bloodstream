@@ -87,3 +87,14 @@ test "an add-on can ask for something to be said to an address, and only for wha
     // Those who share a torrent are told nothing.
     assert all[1].headers.is_empty() && all[2].headers.is_empty()
 }
+
+test "an add-on says which files its service has already" {
+    let of: fn(str, str) -> str = { name, title => "{\"name\":\"$name\",\"title\":\"$title\",\"url\":\"https://a/1\"}" }
+    let hash = "11ea02584fa6351956f35671962ab46354d99060"
+    let all: Vec<str> = [of("[TB ⚡] \\nDebridio 4k", "Film.2160p\\n⚡ 📺 4k 💾 5.53 GB"), of("[TB] \\nDebridio 4k", "Film.2160p\\n 📺 4k 💾 5.53 GB 👤 11"), of("[RD+] Torrentio\\n1080p", "Film"), of("[RD download] Torrentio\\n1080p", "Film"), of("[HDR10+] Film", "Film"), of("+", "Film")]
+    // Those who share a torrent have no such service.
+    all.push("{\"name\":\"⚡ A\",\"infoHash\":\"$hash\"}")
+    let read = read_streams("A", "{\"streams\":[${std.text.join(all, ",")}]}")?
+    assert [s.cached for s in read] == [true, false, true, false, false, false, false]
+    assert read[0].bytes == 5_530_000_000 && read[1].seeders == .Some(11)
+}

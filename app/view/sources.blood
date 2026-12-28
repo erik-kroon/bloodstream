@@ -8,6 +8,12 @@ priv const QUALITIES: [bloodstream.core.Quality; 4] = [.P2160, .P1080, .P720, .P
 /// How high a source is.
 priv const SOURCE_H: f32 = 78.0
 
+/// How high the list is while there is nothing in it, with its edges. What is said instead stands in the middle.
+priv const NONE_H: f32 = 200.0
+
+/// How high a word in a frame is, and with it the first line of every source, so that those without one are no lower.
+priv const TAG_H: f32 = 18.0
+
 /// So many show until somebody asks for all, or picks a quality or a language.
 pub const FEW: u64 = 5
 
@@ -115,8 +121,8 @@ priv fn more_lines(mut v: ui.View<Msg>, a: App, wide: f32) -> f32 {
 priv fn sheet_height(a: App, shown: [u64], cut: bool) -> f32 {
     let desk: view Desk = a.desk[0]
     let filters: f32 = if offers_qualities(desk) { 40.0 } else { 0.0 } + if offers_tongues(a) { 40.0 } else { 0.0 }
-    let head = 84.0 + filters
-    if shown.is_empty() { return head + 200.0 }
+    let head = if filters > 0.0 { 84.0 } else { 72.0 } + filters
+    if shown.is_empty() { return head + NONE_H }
     let rows: f32 = 16.0 + 28.0
     for k in 0..std.num.min(shown.len(), if cut { FEW } else { shown.len() }) {
         let s: view bloodstream.core.Source = desk.sources[shown[k]]
@@ -142,7 +148,7 @@ priv fn draw_sheet_head(a: App, mut v: ui.View<Msg>, wide: f32) {
             }
             icon_button(mut v, "close", .Close, "Close", .Quiet, ink, .CloseSources)
         }
-        v.spacer("gap", .Fill, .Fixed { pt: 2.0 })
+        if offers_qualities(desk) || offers_tongues(a) { v.spacer("gap", .Fill, .Fixed { pt: 2.0 }) }
         if offers_qualities(desk) { chips_labelled(mut v, "qualities", ("Quality", quality_choices(desk)), wide - 34.0, ink) }
         if offers_tongues(a) { chips_labelled(mut v, "tongues", ("Language", tongue_choices(a)), wide - 34.0, ink) }
     }
@@ -194,10 +200,11 @@ priv fn listed_for(desk: Desk) -> str {
 priv fn draw_no_sources(a: App, mut v: ui.View<Msg>, room: f32) {
     let ink = a.ink()
     let desk: view Desk = a.desk[0]
-    let (title, about) = if !desk.sources.is_empty() { ("None like that", "Pick another quality or language above, or Any.") } else if !desk.asking.is_empty() { ("Asking your add-ons…", "Who has it comes in within a few seconds.") } else { ("Nobody has this one right now", if a.has_idle_sources() { "Try again later, or turn on another add-on with sources in Settings." } else { "Try again later, or add an add-on that knows of sources in Settings." }) }
-    v.col("none", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(24.0, 40.0) }) { mut v =>
+    let (title, about) = if !desk.sources.is_empty() { ("None like that", "Pick another quality or language above, or Any.") } else if !desk.asking.is_empty() { ("Asking your add-ons…", "Sources show here as they come in.") } else { ("Nobody has this one right now", if a.has_idle_sources() { "Try again later, or turn on another add-on with sources in Settings." } else { "Try again later, or add an add-on that knows of sources in Settings." }) }
+    v.col("none", ui.Box { h: .Fixed { pt: NONE_H - 16.0 }, gap: 6.0, align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+        if desk.sources.is_empty() && !desk.asking.is_empty() { ui.kit.spinner(mut v, "turning", 18.0, ink.soft); v.spacer("under", .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 }) }
         v.text("title", title, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
-        paragraph(mut v, "about", about, (SMALL, ink.soft), (std.num.min(room, 360.0), 3))
+        paragraph_centered(mut v, "about", about, (SMALL, ink.soft), (std.num.min(room, 440.0), 3))
         if desk.sources.is_empty() && desk.asking.is_empty() {
             v.spacer("gap", .Fill, .Fixed { pt: 8.0 })
             button(mut v, "settings", .None, "Open Settings", .Plain, ink, .Go(.Settings))
@@ -205,7 +212,8 @@ priv fn draw_no_sources(a: App, mut v: ui.View<Msg>, room: f32) {
     }
 }
 
-/// One source: what one gets, how big, who has it, whether it plays here, and its own name, small.
+/// One source: what one gets and how big, then its own name, which tells it from others like it, then where it is from and who has it, and
+/// whether it plays here.
 priv fn draw_source(a: App, mut v: ui.View<Msg>, i: u64, best: bool, room: f32) {
     let ink = a.ink()
     let s: view bloodstream.core.Source = a.desk[0].sources[i]
@@ -215,53 +223,64 @@ priv fn draw_source(a: App, mut v: ui.View<Msg>, i: u64, best: bool, room: f32) 
         v.on_click(.PlaySource(s.to_owned()))
         if lit == .Bright { burning(mut v, "burning", (room + 24.0, SOURCE_H), 170.0, ink.burn) }
         v.col("words", ui.Box { gap: 4.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
-            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: TAG_H }, gap: 8.0, align: .Center }) { mut v =>
                 let summary = s.summary()
                 v.text("summary", if summary.is_empty() { "Quality not said" } else { summary }, v.style(ui.Style { color: .Some(ink.text), font: NAME }))
-                if best { draw_best(mut v, why_that_one(a, s), ink) }
+                if best { draw_tag(mut v, "best", why_that_one(a, s), (ink.chosen, ink.edge), ink) }
+                draw_marks(mut v, s, a.settings.speech, ink)
                 v.spacer("push", .Fill, .Fixed { pt: 1.0 })
                 v.text("size", bloodstream.core.size_words(s.bytes), v.style(ui.Style { color: .Some(ink.soft), font: NAME }))
             }
-            line(mut v, "about", source_about_words(s, a.settings.speech), (SMALL, ink.soft), room)
+            line(mut v, "name", s.name, (SMALL, ink.soft), room - 158.0)
+            let about = source_about_words(s)
+            if !about.is_empty() { line(mut v, "about", about, (SMALL, if lit == .Bright { ink.soft } else { ink.faint }), room - 158.0) }
             if !s.plays_here() && a.settings.screen == .Here {
                 v.row("warn", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     symbol(mut v, "symbol", .Warn, ink.soft)
                     line(mut v, "words", "Will not play here. IINA, VLC or mpv can play it: choose one in Settings.", (SMALL, ink.soft), room - 20.0)
                 }
             }
-            line(mut v, "name", s.name, (SMALL, if lit == .Bright { ink.soft } else { ink.faint }), room - 158.0)
         }
     }
 }
 
-priv fn draw_best(mut v: ui.View<Msg>, why: str, ink: Ink) {
-    v.row("best", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(ink.chosen), border: .Some(ink.edge), border_w: 1.0, radius: 5.0 }) }) { mut v =>
-        v.text("label", why, v.style(ui.Style { color: .Some(ink.text), font: SMALL }))
+/// What is worth seeing at a glance: that it begins at once, and which language it is in. `speech` is the one the person hears.
+priv fn draw_marks(mut v: ui.View<Msg>, s: bloodstream.core.Source, speech: str, ink: Ink) {
+    if s.cached { draw_tag(mut v, "cached", "Cached", (ink.ash, ink.line), ink) }
+    let heard = heard_words(s.facts, speech)
+    if !heard.is_empty() { draw_tag(mut v, "tongues", heard, (ink.ash, ink.line), ink) }
+}
+
+/// A word in a small frame beside what a source is. `look` is its ground and its edge.
+priv fn draw_tag(mut v: ui.View<Msg>, key: str, word: str, look: (ui.Color, ui.Color), ink: Ink) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: TAG_H }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(look.0), border: .Some(look.1), border_w: 1.0, radius: 5.0 }) }) { mut v =>
+        v.text("label", word, v.style(ui.Style { color: .Some(ink.text), font: SMALL }))
     }
 }
 
-/// "412 people have it  ·  In Spanish  ·  From Torrentio". `speech` is the language the person hears.
-pub fn source_about_words(s: bloodstream.core.Source, speech: str) -> str {
+/// "Torrentio  ·  MKV  ·  412 people have it". What kind of file it is stands
+/// there also when its name ends with it, since the end of a long name is cut off.
+pub fn source_about_words(s: bloodstream.core.Source) -> str {
     let parts: Vec<str> = []
+    if !s.from.is_empty() { parts.push(s.from.clone()) }
+    let kind = s.file_kind()
+    if !kind.is_empty() { parts.push(kind) }
     match s.seeders {
         .Some(0) => parts.push("Nobody has it right now")
         .Some(n) => parts.push(count_words(n.to_u64(), "person has it", "people have it"))
-        .None => if s.hash.is_empty() { parts.push("Plays straight from the web") }
+        .None => {}
     }
-    let heard = heard_words(s.facts, speech)
-    if !heard.is_empty() { parts.push(heard) }
     if s.facts.samples { parts.push("Only a short sample") }
-    if !s.from.is_empty() { parts.push("From ${s.from}") }
     std.text.join(parts, "  ·  ")
 }
 
-/// "In Spanish" for a release that is not in the language the person hears, "In several languages" for one with more.
+/// The language of a release that is not in the one the person hears, or those of one that has several: "French", "English, Italian". One
+/// that does not say which, or has more than fit in a mark, is "Multilingual". Nothing for one that is only in the person's own.
 pub fn heard_words(f: bloodstream.core.Facts, speech: str) -> str {
-    if f.tongues.may_have(speech) { return if f.many_tongues { "In several languages" } else { "" } }
-    let names = [language_name(c) for c in said_tongues(f.tongues)]
-    match names.len() {
-        0 => "In another language"
-        1 => "In ${names[0]}"
-        _ => "In ${names[0]} and ${names[1]}"
-    }
+    let ours = f.tongues.may_have(speech)
+    if ours && !f.many_tongues { return "" }
+    let codes = said_tongues(f.tongues)
+    if ours && codes.len() < 2 || codes.len() > 2 { return "Multilingual" }
+    if codes.is_empty() { return "Another language" }
+    std.text.join([language_name(c) for c in codes], ", ")
 }

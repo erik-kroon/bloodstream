@@ -57,7 +57,7 @@ priv fn menu_width(a: App, w: Watching) -> f32 {
         .Captions => if sounds > 1 || a.in_stereo() is .Some(_) { 2.0 * MENU_W - 24.0 } else { MENU_W }
         .Cast => CAST_W
         .Quality => MENU_W
-        .Sources => std.num.min(400.0, a.width - 2.0 * SIDE - 20.0)
+        .Sources => sources_width(a)
         .Closed => return 0.0
     }
     inner + 14.0
@@ -194,8 +194,11 @@ priv fn quality_menu(a: App, mut v: ui.View<Msg>) {
 
 // ---- other sources
 
+/// Wide enough for most names of releases, which are what tells two of them apart.
+priv fn sources_width(a: App) -> f32 { std.num.min(500.0, a.width - 2.0 * SIDE - 20.0) }
+
 priv fn sources_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
-    let width: f32 = std.num.min(400.0, a.width - 2.0 * SIDE - 20.0)
+    let width = sources_width(a)
     v.col("sources", ui.Box { w: .Fixed { pt: width }, gap: 1.0 }) { mut v =>
         menu_heading(mut v, "heading", "Sources")
         v.scroll("list", ui.Box { max_h: list_height(a), gap: 1.0 }) { mut v => source_rows(a, w, width, w.sources.len(), mut v) }
@@ -209,34 +212,39 @@ priv fn source_rows(a: App, w: Watching, width: f32, most: u64, mut v: ui.View<M
     let marks = w.stage is .Opening | .Playing | .Casting
     for i in 0..std.num.min(most, w.sources.len()) {
         let key = w.sources[i].key()
-        source_row(mut v, i, w.sources[i], (marks && key == now, w.failed.contains(key), marks), width, a.cinema())
+        source_row(mut v, i, w.sources[i], (marks && key == now, w.failed.contains(key), marks), (width, a.settings.speech.clone()), a.cinema())
     }
 }
 
-/// What a source is, how big, and how many people have it. One that did not play says so.
-priv fn source_row(mut v: ui.View<Msg>, ix: u64, s: bloodstream.core.Source, state: (bool, bool, bool), width: f32, ink: Ink) {
+/// The same three lines as in the list on the page of a title: what it is and how big, its own name, and where it is from. One that did not
+/// play says so.
+priv fn source_row(mut v: ui.View<Msg>, ix: u64, s: bloodstream.core.Source, state: (bool, bool, bool), room: (f32, str), ink: Ink) {
     let (on, failed, marks) = state
     let lit = ink.lights_ix(v, ix)
-    v.row_ix(ix, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 7.0), style: menu_row(mut v, lit) }) { mut v =>
+    let wide = room.0 - if marks { 46.0 } else { 20.0 }
+    v.row_ix(ix, ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 8.0), style: menu_row(mut v, lit) }) { mut v =>
         v.on_click(.PlaySource(s.clone()))
         if on { symbol(mut v, "on", .Check, CINEMA.text) } else if marks { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
-        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            let what = s.summary()
-            line(mut v, "what", if what.is_empty() { s.name.clone() } else { what }, (NAME, if failed { CINEMA.soft } else { CINEMA.text }), width - 56.0)
-            line(mut v, "about", source_about(s, failed), (SMALL, CINEMA.faint), width - 56.0)
+        v.col("words", ui.Box { w: .Fixed { pt: wide }, gap: 3.0 }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: TAG_H }, gap: 8.0, align: .Center }) { mut v =>
+                let what = s.summary()
+                v.text("what", if what.is_empty() { "Quality not said" } else { what }, v.style(ui.Style { color: .Some(if failed { CINEMA.soft } else { CINEMA.text }), font: NAME }))
+                draw_marks(mut v, s, room.1, ink)
+                v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                v.text("size", bloodstream.core.size_words(s.bytes), v.style(ui.Style { color: .Some(CINEMA.soft), font: NAME }))
+            }
+            line(mut v, "name", s.name, (SMALL, CINEMA.soft), wide)
+            let about = source_about(s, failed)
+            if !about.is_empty() { line(mut v, "about", about, (SMALL, if lit == .Bright { CINEMA.soft } else { CINEMA.faint }), wide) }
         }
     }
 }
 
-/// "Did not play · 2.1 GB · 412 people have it · Public Domain Movies".
+/// "Did not play  ·  Public Domain Movies  ·  412 people have it".
 priv fn source_about(s: bloodstream.core.Source, failed: bool) -> str {
-    let parts: Vec<str> = []
-    if failed { parts.push("Did not play") }
-    let size = bloodstream.core.size_words(s.bytes)
-    if !size.is_empty() { parts.push(size) }
-    if s.seeders is .Some(n) { parts.push(if n == 1 { "One person has it" } else { "$n people have it" }) }
-    if !s.from.is_empty() { parts.push(s.from.clone()) }
-    std.text.join(parts, " · ")
+    let about = source_about_words(s)
+    if !failed { return about }
+    if about.is_empty() { "Did not play" } else { "Did not play  ·  $about" }
 }
 
 // ---- the parts of a menu

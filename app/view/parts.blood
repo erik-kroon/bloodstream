@@ -20,19 +20,32 @@ pub fn line(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Color),
 
 /// Text over at most `most` lines of `width`.
 pub fn paragraph(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Color), room: (f32, u64)) {
+    let (lines, st) = (paragraph_lines(mut v, text, look.0, room), v.style(ui.Style { color: .Some(look.1), font: look.0 }))
+    v.col(key, ui.Box { w: .Fixed { pt: room.0 }, gap: look.0.line_height - look.0.size_pt * 1.2 }) { mut v => for i in 0..lines.len() { v.item_styled(i, lines[i], st) } }
+}
+
+/// The same with every line in the middle, for what stands alone in an empty place.
+pub fn paragraph_centered(mut v: ui.View<Msg>, key: str, text: str, look: (ui.Font, ui.Color), room: (f32, u64)) {
+    let (lines, st) = (paragraph_lines(mut v, text, look.0, room), v.style(ui.Style { color: .Some(look.1), font: look.0 }))
+    v.col(key, ui.Box { w: .Fixed { pt: room.0 }, align: .Center, gap: look.0.line_height - look.0.size_pt * 1.2 }) { mut v =>
+        for i in 0..lines.len() { v.row_ix(i, ui.Box { w: .Hug }) { mut v => v.text("line", lines[i], st) } }
+    }
+}
+
+/// `text` as the lines it takes, at most `room.1` of them and none wider than `room.0`.
+priv fn paragraph_lines(mut v: ui.View<Msg>, text: str, f: ui.Font, room: (f32, u64)) -> Vec<str> {
     let (width, most) = room
-    let st = v.style(ui.Style { color: .Some(look.1), font: look.0 })
     let lines: Vec<str> = []
     let now: str = ""
     let words = std.text.split_whitespace(text)
     for i in 0..words.len() {
         let next = if now.is_empty() { words[i].clone() } else { "$now ${words[i]}" }
-        if v.measure_text(next, look.0) <= width || now.is_empty() { now = next; continue }
-        if lines.len() + 1 == most { now = fitted(mut v, "$next ${std.text.join(words[i + 1..].to_vec(), " ")}", look.0, width); break }
+        if v.measure_text(next, f) <= width || now.is_empty() { now = next; continue }
+        if lines.len() + 1 == most { now = fitted(mut v, "$next ${std.text.join(words[i + 1..].to_vec(), " ")}", f, width); break }
         lines.push(std.mem.replace(mut now, words[i].clone()))
     }
     if !now.is_empty() { lines.push(now) }
-    v.col(key, ui.Box { w: .Fixed { pt: width }, gap: look.0.line_height - look.0.size_pt * 1.2 }) { mut v => for i in 0..lines.len() { v.item_styled(i, lines[i], st) } }
+    lines
 }
 
 @derive(Copy, Eq)

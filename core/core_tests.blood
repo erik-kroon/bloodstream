@@ -141,6 +141,22 @@ test "an MKV at an address plays like any other, and only what may be one is loo
     assert !from_web("A", "Film", "https://a.example/film.mp4").may_be_matroska() && !from_web("A", "Film", "https://a.example/list.m3u8?key=1").may_be_matroska() && !source("Film.mkv", 9, 1).may_be_matroska()
 }
 
+test "what a service has already goes first, unless it does not play here or is not what one hears" {
+    let there: fn(str, str) -> Source = { name, url => Source { cached: true, ..from_web("A", name, url) } }
+    let all: Vec<Source> = [source("Film 1080p", 900, 4), from_web("A", "Film 1080p", "https://a.example/wait"), there("Film 1080p FRENCH", "https://a.example/french"), there("Film 720p", "https://a.example/small"), there("Film 1080p", "https://a.example/good"), there("Film 1080p CAM", "https://a.example/cam")]
+    Wants {}.rank(mut all)
+    assert all[0].url == "https://a.example/good" && all[1].url == "https://a.example/small" && !all[2].cached
+    let closed: Vec<Source> = [there("Film 2160p DV", "https://a.example/film.mkv"), source("Film 1080p", 900, 4)]
+    Wants {}.rank(mut closed)
+    assert !closed[0].cached
+    // Who asks for a quality by hand gets it, also when they have to wait.
+    Wants { quality: .P1080, like: .Some(source("Film 720p", 900, 1)) }.rank(mut all)
+    assert all[0].url == "https://a.example/good"
+    let wait = [s.clone() for s in all if s.url != "https://a.example/good"]
+    Wants { quality: .P1080, like: .Some(source("Film 720p", 900, 1)) }.rank(mut wait)
+    assert wait[0].facts.quality == .P1080 && !wait[0].cached
+}
+
 test "whoever changes the quality stays with the add-on, the sound and the way that played" {
     let playing = from_web("Web", "Film 1080p", "https://a.example/1920.m3u8")
     let torrent = source("Film 720p BluRay", 900, 1)
@@ -295,4 +311,11 @@ test "a source that is picked is kept for what was watched, and for nothing else
     l.keep_source("s", "e2", "two")
     l.keep_source("nothing", "e1", "two")
     assert l.entries.len() == 1 && l.entries[0].watches.len() == 1
+}
+
+test "a source says what kind of file it is, when anything about it does" {
+    assert source("Film.1968.1080p.WEB.x264.mkv", 9, 1).file_kind() == "MKV"
+    assert from_web("A", "Film 1080p", "https://a.example/film.mp4?key=1.mkv").file_kind() == "MP4"
+    assert Source { file_name: "disc.m2ts", ..source("Film 1080p", 9, 1) }.file_kind() == "M2TS"
+    assert source("Film 1080p WEB H 264-GRP", 9, 1).file_kind() == "" && from_web("A", "Film.v2", "https://a.example/resolve/12").file_kind() == ""
 }
