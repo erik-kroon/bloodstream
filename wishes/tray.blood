@@ -1,0 +1,85 @@
+/// The sign in the menu bar, for while Bloodstream has no window: the quick search, the window, the settings and the end. What is chosen there
+/// is a wish like any other, for the `Ear`. Everything here is for the main thread.
+namespace bloodstream.wishes
+
+@target(os: "macos")
+pub shareable extern service Bar {
+    @objc_class("NSStatusBar") priv fn c_bar() -> mackit.base.Ref
+    @objc("systemStatusBar") priv fn bar(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("statusItemWithLength:") priv fn sign(bar: mackit.base.Ref, width: f64) -> mackit.base.Ref
+    @objc("removeStatusItem:") priv fn remove(bar: mackit.base.Ref, sign: mackit.base.Ref)
+    @objc("button") priv fn button(sign: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setImage:") priv fn show(button: mackit.base.Ref, picture: Option<mackit.base.Ref>)
+    @objc("setMenu:") priv fn hang(sign: mackit.base.Ref, menu: mackit.base.Ref)
+    @objc_class("NSImage") priv fn c_picture() -> mackit.base.Ref
+    @objc("initWithData:") priv fn read(picture: mackit.base.Ref, data: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setSize:") priv fn measure(picture: mackit.base.Ref, move size: Wide)
+    @objc("setTemplate:") priv fn follow(picture: mackit.base.Ref, yes: u8)
+    @objc("setAccessibilityDescription:") priv fn call(picture: mackit.base.Ref, name: mackit.base.Ref)
+    @objc_class("NSMenu") priv fn c_menu() -> mackit.base.Ref
+    @objc("setKeyEquivalent:") priv fn key(item: mackit.base.Ref, key: mackit.base.Ref)
+    @objc("setKeyEquivalentModifierMask:") priv fn held(item: mackit.base.Ref, mask: u64)
+}
+
+/// `NSSize`.
+@derive(Copy) @repr(C)
+priv struct Wide { w: f64, h: f64 }
+
+/// `NSSquareStatusItemLength`, and how large the drawing is in points.
+priv const SQUARE: f64 = -2.0
+priv const DRAWN: f64 = 16.0
+
+/// The sign, until `close`.
+@derive(Copy)
+pub struct Tray { priv sign: mackit.base.Ref, priv menu: mackit.base.Ref }
+
+/// `png` is the drawing, of which macOS takes only the shape, so that it is as light or as dark as the signs beside it.
+pub fn Tray.open(ear: Ear, png: [u8]) -> Tray needs { Native, Bar } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let menu = tray_menu(ear)
+    let sign = mackit.base.Cf.retain(Bar.sign(Bar.bar(Bar.c_bar()), SQUARE))
+    let data = mackit.base.Cf.later(mackit.base.Cf.new_data(.None, png))
+    if Bar.button(sign) is .Some(b) && Bar.read(mackit.base.Cf.alloc(Bar.c_picture()), data) is .Some(p) {
+        Bar.measure(p, Wide { w: DRAWN, h: DRAWN })
+        Bar.follow(p, 1)
+        Bar.call(p, mackit.base.pooled("Bloodstream"))
+        Bar.show(b, .Some(p))
+        mackit.base.Cf.release(p)
+    }
+    Bar.hang(sign, menu)
+    Tray { sign, menu }
+}
+
+pub fn Tray.close(t: Tray) needs { mackit.base.Cf, Bar } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    Bar.remove(Bar.bar(Bar.c_bar()), t.sign)
+    mackit.base.Cf.release(t.sign)
+    mackit.base.Cf.release(t.menu)
+}
+
+/// Its menu. Each of its lines says a wish by its name.
+fn tray_menu(ear: Ear) -> mackit.base.Ref needs { Native, Bar } {
+    let menu = mackit.base.Cf.new(Bar.c_menu())
+    for (i, name, what) in [(0i64, "Search…", c"find:"), (1, "Open Bloodstream", c"pages:"), (2, "Settings…", c"settings:"), (3, "Quit Bloodstream", c"quit:")] {
+        Desk.aim(Desk.insert(menu, mackit.base.pooled(name), mackit.base.Runtime.selector(what), mackit.base.pooled(""), i), ear.ear)
+    }
+    Desk.put(menu, Desk.line(Desk.c_item()), 3)
+    menu
+}
+
+/// Has the first line of the menu show the keys that call the search. macOS draws a letter and Space, and of others it shows none.
+pub fn Tray.show_keys(t: Tray, keys: Keys) needs { mackit.base.Cf, Desk, Bar } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(first) = Desk.item(t.menu, 0) else { return }
+    let key = if keys.key == "space" { " " } else if keys.key.len() > 1 && std.bytes.of_str(keys.key)[0] < 0x80 { "" } else { keys.key.clone() }
+    Bar.key(first, mackit.base.pooled(key))
+    // `NSEventModifierFlagShift` and the three after it.
+    Bar.held(first, (if keys.shift { 1u64 << 17 } else { 0 }) | (if keys.control { 1 << 18 } else { 0 }) | (if keys.option { 1 << 19 } else { 0 }) | (if keys.command { 1 << 20 } else { 0 }))
+}
+
+/// A key by the name that it has in the settings, and what is held with it.
+@derive(Eq)
+pub struct Keys { pub key: str, pub command: bool, pub option: bool, pub control: bool, pub shift: bool }

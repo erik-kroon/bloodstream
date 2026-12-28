@@ -1,4 +1,5 @@
-/// What the person asks for outside of the app's windows: with the media keys, with AirPods, in Control Center, and in the app's menu.
+/// What the person asks for outside of the app's windows: with the media keys, with AirPods, in Control Center, in the app's menu, and
+/// by the sign in the menu bar. And what macOS has to know so that the app can be called without a window.
 Package {
     name: "bloodstream.wishes"
     caps: []
@@ -11,7 +12,11 @@ Package {
             "removeEventHandlerForEventClass:andEventID:", "removeTarget:", "send", "sendEventWithOptions:timeout:error:", "separatorItem", "setAction:", "setEnabled:", "setEventHandler:andSelector:forEventClass:andEventID:", "setNowPlayingInfo:", "setPlaybackState:", "setPreferredIntervals:"
             "setTarget:", "sharedAppleEventManager", "sharedApplication", "sharedCommandCenter", "skipBackwardCommand", "skipForwardCommand", "submenu", "title"
             "togglePlayPauseCommand"
+            "LMGetKbdType", "NSImage", "NSNotificationCenter", "NSStatusBar", "SMAppService", "TISCopyCurrentASCIICapableKeyboardLayoutInputSource", "TISCopyCurrentKeyboardLayoutInputSource", "TISGetInputSourceProperty", "UCKeyTranslate"
+            "button", "currentAppleEvent", "enumCodeValue", "initWithData:", "mainAppService", "paramDescriptorForKeyword:", "registerAndReturnError:", "removeObserver:", "removeStatusItem:"
+            "setAccessibilityDescription:", "setImage:", "setKeyEquivalent:", "setKeyEquivalentModifierMask:", "setMenu:", "setSize:", "setTemplate:", "status", "statusItemWithLength:", "systemStatusBar", "unregisterAndReturnError:"
+            "descriptorWithEnumCode:", "keyEquivalentModifierMask", "setParamDescriptor:forKeyword:"
         ]
-        macos: Link { frameworks: ["AppKit", "MediaPlayer"] }
+        macos: Link { frameworks: ["AppKit", "Carbon", "MediaPlayer", "ServiceManagement"] }
     }
 }

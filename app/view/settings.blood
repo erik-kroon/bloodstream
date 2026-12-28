@@ -1,4 +1,4 @@
-/// The settings, all on one page: how films play and by which way they come, how the app looks, the room films take, and the add-ons.
+/// The settings, all on one page: how films play and by which way they come, the quick search, how the app looks, the room films take, and the add-ons.
 namespace bloodstream
 
 /// Languages as add-ons write them: every one that a release can say it is in, the most asked for first. The settings offer
@@ -20,6 +20,7 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
             v.describe_heading()
             draw_watching(a, mut v, wide)
             draw_tunnel(a, mut v, wide)
+            if a.can.quick { draw_quick_settings(a, mut v, wide) }
             draw_look(a, mut v, wide)
             draw_room(a, mut v, wide)
             draw_carrying(a, mut v, wide)

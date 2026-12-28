@@ -1,0 +1,124 @@
+/// The part of the quick search that only the main thread can do: the key that calls it from any app, the sign in the menu bar, where on
+/// the displays the bar comes, and the app's own sign in the Dock.
+namespace bloodstream
+
+/// What macOS was told, so that it hears only of what changes.
+pub struct Summon {
+    /// The keys that were asked for last, and the sign.
+    priv keys: Option<bloodstream.core.Shortcut> = .None
+    priv tray: Option<bloodstream.wishes.Tray> = .None
+    priv tray_keys: str = ""
+    /// The bar that is dressed.
+    priv dressed: u64 = 0
+    priv in_dock: bool = true
+    /// Whether the list of what opens with the Mac was looked at.
+    priv looked: bool = false
+}
+
+/// The bar has room for its field, for so many lines, and for what the keys do.
+pub const QUICK_SIZE: ui.app.Size = ui.app.Size { w: 680.0, h: 494.0 }
+/// So much of the display is over it.
+priv const ABOVE: f64 = 0.2
+/// Of the keys that this window has all over the Mac there is one.
+pub const CALL: u32 = 1
+
+/// The field of the bar, which has the keys as long as it is there.
+pub const QUICK_FIELD: ui.Id = ui.key("root").child("top").child("field")
+
+/// Whether anything changed that a window has to show.
+pub fn tend_summon(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
+    a.tend_catalog()
+    a.tend_bar()
+    if !(std.os.target() is .MacOs) || r.window_handle(Win.Main) == 0 && !screen.rehearsal { return false }
+    let changed = tend_keys(mut a, mut r, mut screen)
+    if !screen.rehearsal {
+        tend_tray(a, mut screen)
+        let in_dock = !a.bar.away || a.is_watching()
+        if in_dock != screen.summon.in_dock { r.with_window(Win.Main) { mut w => let _ = w.set_dock_icon_visible(in_dock) }; screen.summon.in_dock = in_dock }
+        // Somebody may have changed it in System Settings since.
+        if a.has_quick() && !screen.summon.looked { screen.summon.looked = true; a.settings.quick.at_login = bloodstream.wishes.opens_at_login() != .No }
+    }
+    if a.bar.opens_by is .Some(at) && a.now >= at { a.bar.opens_by = .None; a.show_pages(); changed = true }
+    if !a.bar.open { screen.summon.dressed = 0; return changed }
+    if a.bar.at is .None { a.bar.at = .Some(place_of_bar(bloodstream.window.room_around(bloodstream.window.pointer()))); changed = true }
+    let host = r.window_handle(Win.Quick)
+    if r.is_open(Win.Quick) && a.bar.fresh {
+        a.bar.fresh = false
+        if host != 0 && host != screen.summon.dressed { bloodstream.window.dress_floating(host); screen.summon.dressed = host }
+        let _ = r.send(mut a, Win.Quick, .Quick(.Ready), { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
+        changed = true
+    }
+    changed
+}
+
+/// In the middle of the display, and as far down as one looks first.
+fn place_of_bar(room: bloodstream.window.Rect) -> bloodstream.window.Rect {
+    let (w, h) = (QUICK_SIZE.w.to_f64(), QUICK_SIZE.h.to_f64())
+    bloodstream.window.Rect { x: (room.x + (room.w - w) / 2.0).round(), y: (std.num.max(room.y, room.y + room.h * (1.0 - ABOVE) - h)).round(), w, h }
+}
+
+/// Asks macOS for the keys once they are others. While Settings wait for new ones nobody has them, so that the old ones can be pressed too.
+priv fn tend_keys(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
+    let wanted: Option<bloodstream.core.Shortcut> = if a.has_quick() && !a.listens() { .Some(a.settings.quick.shortcut.clone()) } else { .None }
+    if wanted == screen.summon.keys { return false }
+    screen.summon.keys = wanted.clone()
+    r.with_window(Win.Main) { mut w => let _ = w.unregister_hotkey(CALL) }
+    a.bar.called = false
+    let .Some(s) = wanted else { return true }
+    let number: Option<u32> = match s.key_number() { .Some(n) => .Some(n), .None => bloodstream.wishes.key_that_types(s.key) }
+    if number is .Some(n) { r.with_window(Win.Main) { mut w => a.bar.called = w.register_hotkey(CALL, n, ui.Mods { cmd: s.command, shift: s.shift, opt: s.option, ctrl: s.control }) } }
+    if screen.rehearsal { a.bar.called = true }
+    if !a.bar.called { a.bar.trouble = "macOS does not give ${s.words()} to Bloodstream. Choose other keys." }
+    true
+}
+
+priv fn tend_tray(a: App, mut screen: Screen) needs { Computer } {
+    let .Some(ear) = screen.ear else { return }
+    let wanted = a.has_quick() && a.settings.quick.in_bar
+    if !wanted { if std.mem.take(mut screen.summon.tray) is .Some(t) { t.close() }; screen.summon.tray_keys = ""; return }
+    if screen.summon.tray is .None && (try image.png_encode(tray_picture())).ok() is .Some(png) { screen.summon.tray = .Some(bloodstream.wishes.Tray.open(ear, png)) }
+    let s = a.settings.quick.shortcut
+    if screen.summon.tray is .Some(t) && screen.summon.tray_keys != s.words() {
+        t.show_keys(bloodstream.wishes.Keys { key: s.key.clone(), command: s.command, option: s.option, control: s.control, shift: s.shift })
+        screen.summon.tray_keys = s.words()
+    }
+}
+
+/// The sign goes before what hears its menu does.
+pub fn leave_tray(mut screen: Screen) needs { Computer } { if std.mem.take(mut screen.summon.tray) is .Some(t) { t.close() } }
+
+/// The logo in one color, with two pixels for each point. macOS colors it.
+priv fn tray_picture() -> image.Image {
+    let (light, red) = (Mark.LogoLight.drawing(), Mark.LogoRed.drawing())
+    let pixels: Vec<u8> = Vec.with_capacity(GRID * GRID * 16)
+    for y in 0..GRID * 2 { for x in 0..GRID * 2 {
+        let at = y / 2 * (GRID + 1) + x / 2
+        for _ in 0..3u64 { pixels.push(0) }
+        pixels.push(if light.byte(at) == '#' || red.byte(at) == '#' { 255 } else { 0 })
+    } }
+    image.Image { w: (GRID * 2).to_u32(), h: (GRID * 2).to_u32(), pixels }
+}
+
+/// Has macOS open Bloodstream with the Mac, or not any more, and says what somebody still has to do for that.
+pub fn put_at_login(mut a: App, on: bool) needs { Computer } {
+    if !(std.os.target() is .MacOs) { return }
+    match bloodstream.wishes.open_at_login(on) {
+        .Yes => {}
+        .Asks => if on { a.tell("macOS asks you first: turn Bloodstream on in System Settings, under General, Login Items.") }
+        .No => if on { a.settings.quick.at_login = false; a.save_settings(); a.tell("macOS did not take Bloodstream into its login items. Move the app to Applications, and try again.") }
+    }
+}
+
+/// The small posters of the bar. Its window has a graphics card's memory of its own, so nothing of the pages is of use there.
+pub fn show_bar_pictures(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
+    a.tend_small()
+    if !a.bar.open || !r.is_open(Win.Quick) { return false }
+    if a.bar.settled_after == 0 && a.bar.pictures.arrived.is_empty() && !a.bar.is_asking() && a.bar_posters().all({ u => a.bar.small.is_settled(u) }) { a.bar.settled_after = std.num.max(a.now - a.bar.typed_at, 1) }
+    if a.bar.pictures.arrived.is_empty() { return false }
+    let came = std.mem.take(mut a.bar.pictures.arrived)
+    let _ = r.with_window(Win.Quick) { mut w =>
+        for id in move a.bar.pictures.trim(came.len()) { w.release_image(id) }
+        for (url, px) in came { a.bar.pictures.keep(url, w.upload_image(px.bytes, px.width.to_u64(), px.height.to_u64()), (px.width, px.height)) }
+    }
+    true
+}

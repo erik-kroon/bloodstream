@@ -195,9 +195,9 @@ pub struct Watching {
 @derive(Copy)
 pub struct Rush { pub from: f64, pub times: u64, pub at: u64 }
 
-/// The windows of the app: the one with the pages, and the small one in which a film floats over everything.
+/// The windows of the app: the one with the pages, the small one in which a film floats over everything, and the bar of the quick search.
 @derive(Copy, Eq)
-pub enum Win { Main, Float }
+pub enum Win { Main, Float, Quick }
 
 /// The film in its small window. Where that is, macOS counts from the lower left of the first display.
 @derive(Copy)
@@ -306,6 +306,8 @@ pub struct App {
     /// The film in its small window, and whether macOS shows the film on a layer of its own under what is drawn here.
     pub float: Floating = Floating {}
     pub on_plane: bool = false
+    /// The quick search: see `quick.blood`.
+    pub bar: Bar = Bar {}
     pub full_for_film: bool = false
     /// The window fills the screen, or is on its way there or back.
     pub whole: bool = false
@@ -387,6 +389,8 @@ pub enum Order {
     AskPlace(Carry)
     /// Bring the window with the pages to the front.
     Forward
+    /// Has macOS open Bloodstream when somebody logs in, or not any more.
+    AtLogin(bool)
     /// Puts the text where Paste finds it.
     Copy(str)
     /// Begins to watch together, and joins those who sent an invite: both need chance, for the secret and for who this one is.

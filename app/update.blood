@@ -96,6 +96,8 @@ pub enum Msg {
     FloatSized { width: f32, height: f32 }
     CloseFilm
     CloseAll
+    /// The bar that comes over any app: see `quick.blood`.
+    Quick(Ask)
     // Settings
     Choose { which: Setting, word: str }
     AddonTyped(ui.FieldChange)
@@ -127,7 +129,7 @@ pub enum Msg {
 }
 
 /// Whether the person did it, rather than time or a worker.
-pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Dragged(_) | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
+pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Quick(_) | .Resized { .. } | .Moved | .Dragged(_) | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
 pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) | .PickQuality(_) | .InStereo(_) }
@@ -227,6 +229,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .FloatOver(over) => a.float.over = over
         .FloatSized { width, height } => a.float.at = .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: width.to_f64(), h: height.to_f64() })
         .CloseAll => a.close_pages()
+        .Quick(ask) => a.hear_quick(ask)
         .CloseFilm => a.close_film()
         .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
@@ -568,6 +571,8 @@ pub fn App.land(mut a: App, done: Done) {
         .Renewal(d) => a.take_renewal(d)
         .Tunnels(news) => a.take_tunnels(news)
         .Marks { show, marks } => a.take_marks(show, marks)
+        .Small { url, pixels } => a.take_small(url, pixels)
+        .Catalog { finder, rest } => a.take_catalog(finder.clone(), rest)
         .Trouble(why) => a.tell(why)
     }
     a.settle_airplay()
@@ -654,6 +659,7 @@ priv fn home_name(l: bloodstream.sources.Shown) -> str {
 priv fn App.take_list(mut a: App, spot: Spot, of: (bloodstream.sources.Shown, bloodstream.sources.Asked), titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
     match spot {
         .Home => if a.rows.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.rows[i], titles) }
+        .Quick => if a.bar.asked.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.bar.asked[i], titles); a.look_quickly() }
         .Found => if a.found.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.found[i], titles) }
         .Films => if a.films.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
         .Shows => if a.shows.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
@@ -677,6 +683,7 @@ priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream
 
 priv fn App.take_detail(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
     if detail is .Ok(d) { a.learn_episodes(d) }
+    a.take_show(id, detail)
     a.learn_airing(id, detail)
     if !a.desk.any({ d => d.title.id == id }) { return }
     match detail {
@@ -710,27 +717,4 @@ priv fn App.first_season(a: App, d: bloodstream.core.Detail) -> u32 {
     let first: u32 = if all.is_empty() { 1 } else { all[0] }
     let next = a.next_up(d)
     if next is .Some(i) { d.episodes[i].season } else { first }
-}
-
-/// The title at the top of the first page: that one, or else one to discover, another each day.
-pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
-    if a.going_first() is .Some(g) { return .Some(g.title.clone()) }
-    for r in a.rows { if !r.titles.is_empty() { return .Some(r.titles[a.wall.to_u64() / 86_400 % std.num.min(r.titles.len(), 7)].clone()) } }
-    .None
-}
-
-/// Titles of the same kind with most genres in common, out of all that was seen in lists.
-pub fn App.similar(a: App) -> Vec<bloodstream.core.Title> {
-    if a.desk.is_empty() { return [] }
-    let me = a.desk[0].title.clone()
-    let all: Vec<(u64, bloodstream.core.Title)> = []
-    for r in a.rows {
-        for t in r.titles {
-            if t.id == me.id || t.kind != me.kind || all.any({ x => x.1.id == t.id }) { continue }
-            let same = t.genres.filter({ g => me.genres.contains(g) }).len()
-            if same > 0 { all.push((same * 100 + t.rating.to_u64(), t.clone())) }
-        }
-    }
-    all.sort_by { x, y => y.0.cmp(x.0) }
-    [all[i].1.clone() for i in 0..std.num.min(all.len(), a.across())]
 }

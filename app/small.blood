@@ -1,0 +1,78 @@
+/// The small posters of the quick search. They are made once in the size that they are shown in, so that the letters on them stay sharp,
+/// and stay in memory while the bar is away. So they are there with it the next time.
+namespace bloodstream
+
+pub struct Small {
+    priv held: Map<str, Pixels> = Map.new()
+    priv missing: Set<str> = Set.new()
+    /// Those that are on their way.
+    priv coming: Set<str> = Set.new()
+}
+
+/// How wide one is, in pixels.
+pub const SMALL_WIDE: u32 = 56
+/// So many are on their way at once, so that what somebody sees now never waits for what they typed before.
+priv const AT_ONCE: u64 = 8
+/// And so many while nobody looks.
+priv const AT_REST: u64 = 2
+/// All of these are 12 MB.
+priv const MOST_SMALL: u64 = 600
+/// So many of what most people want are here before they are asked for.
+priv const READY_SMALL: u64 = 60
+
+/// Which of `urls` to fetch now, the first ones first.
+pub fn Small.ask(mut s: Small, urls: [str], most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for url in urls {
+        if s.coming.len() >= most { break }
+        if url.is_empty() || s.held.contains(url) || s.missing.contains(url) || !s.coming.insert(url.clone()) { continue }
+        out.push(url.clone())
+    }
+    out
+}
+
+/// One came, or there is none.
+pub fn Small.land(mut s: Small, url: str, pixels: Option<Pixels>) {
+    let _ = s.coming.remove(url)
+    if s.held.len() >= MOST_SMALL { s.held = Map.new() }
+    match pixels { .Some(p) => s.held.insert(url.clone(), p.clone()), .None => { let _ = s.missing.insert(url.clone()) } }
+}
+
+/// What did not come may come this time.
+pub fn Small.forget_missing(mut s: Small) { s.missing = Set.new() }
+
+/// Whether nothing more comes for `url`.
+pub fn Small.is_settled(s: Small, url: str) -> bool { url.is_empty() || s.held.contains(url) || s.missing.contains(url) }
+
+/// The posters of the lines that show, and of as many after them, so that they are there before somebody goes on.
+pub fn App.bar_pictures(a: App) -> Vec<str> { [a.bar.answers[i].title.poster.clone() for i in a.bar.from..std.num.min(a.bar.from + 2 * QUICK_LINES, a.bar.answers.len())] }
+
+/// Those of the lines that show now.
+pub fn App.bar_posters(a: App) -> Vec<str> { let all = a.bar_pictures(); all.truncate(QUICK_LINES); all }
+
+/// What the bar will show first, and what most people look for. It comes while the bar is away and no film plays.
+priv fn App.likely_pictures(a: App) -> Vec<str> {
+    let out = [o.title.poster.clone() for o in a.onward()]
+    out.truncate(QUICK_LINES)
+    for c in a.bar.catalog.cards[..std.num.min(a.bar.catalog.cards.len(), READY_SMALL)] { out.push(c.title.poster.clone()) }
+    out
+}
+
+/// Asks for what is missing, and hands the window of the bar what it does not have yet.
+pub fn App.tend_small(mut a: App) {
+    if a.bar.open {
+        let shown = a.bar_pictures()
+        for url in move a.bar.pictures.want(shown) {
+            if a.bar.small.held.lookup(url) is .Some(p) { a.bar.pictures.land(url, .Some(p)) }
+        }
+        for url in move a.bar.small.ask(shown, AT_ONCE) { a.jobs.push(.Small { url }) }
+    } else if a.has_quick() && a.bar.has_read && !a.is_watching() {
+        let likely = a.likely_pictures()
+        for url in move a.bar.small.ask(likely, AT_REST) { a.jobs.push(.Small { url }) }
+    }
+}
+
+pub fn App.take_small(mut a: App, url: str, pixels: Option<Pixels>) {
+    a.bar.small.land(url, pixels)
+    if a.bar.open { a.bar.pictures.land(url, pixels.clone()) }
+}

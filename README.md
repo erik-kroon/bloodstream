@@ -35,6 +35,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.7, and this came after it. To have it now, build it yourself.
 
+- **A quick search from any app,** on a Mac.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 - **A film goes on by itself after the network was away,** where it was, also when you changed to another one.
 - **Films through your VPN only,** if you choose that in Settings. While it is off, nothing is fetched.
@@ -130,6 +131,17 @@ Press **P**, and the film floats over all your apps, in every space, while you l
 
 Or let **the whole window stay on top** of your other apps, as large as it is and with all its controls. Right-click the film on a Mac, and choose **While it plays**, which lets go when you pause, or **While it is open**. **Settings** have the same choice.
 
+### A quick search, from any app
+
+On a Mac, turn on **Search from any app** in **Settings**. From then on, **Option-Shift-Space** brings a small search bar over whatever you are doing. Type, press Return, and it plays.
+
+- **Whatever you remember of it will do:** the name of a film, a show or an episode, who is in it, a year, `tom hanks 1994`, `breaking bad s5e14` or `breaking bad season 5 episode 14`. A wrong letter is no trouble, and neither are accents.
+- **Half seen? It goes on where you stopped,** in the quality you chose in **Settings**. A show goes on with its next episode, or begins with its first, and the ones after that stand under it. Before you type, the bar shows what you were in the middle of.
+- **Command-Return** opens the page instead, and Escape puts the bar away.
+- **It answers from your computer.** Bloodstream gathers the lists of your add-ons, whichever ones you have, and looks in those while you type. The first time that takes a while, since it asks slowly and leaves an add-on alone that has had enough. What only an add-on can find comes in a moment later, a show with its episodes.
+- **Other keys?** Press the button beside **Keys** in **Settings**, and then the ones you want.
+- **It is there without the window.** Close Bloodstream’s window, and it stays in the menu bar and waits. You can take it out of the menu bar, or have it open when you log in.
+
 ### On your television
 
 <p align="center">
@@ -213,6 +225,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | Command-1 to 4 | Home, Films, Shows, Library |
 | Command-S, Command-E | Save it, or mark it as seen |
 | Command-, | Settings |
+| Option-Shift-Space, in any app | The quick search, on a Mac, once it is on in Settings |
 
 | While a film plays | |
 |---|---|
@@ -268,7 +281,7 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 
 Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
-- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
+- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer. With the quick search on, they are also asked for their lists once a week, and for the episodes of the shows in your library and of the 60 at the top of a list, and they get what you type there once you stop for a moment, and are asked for the episodes of up to three shows that go by that name.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that, and choose it in **Settings**, so that nothing is fetched while it is off.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
@@ -284,6 +297,7 @@ The add-ons are asked over an encrypted connection, without cookies, and are not
 - **Films** that are being watched, and those you keep: `~/Library/Caches/Bloodstream/films`. A program that empties the caches deletes them too.
 - **What the kept films need to play without a network:** `~/Library/Application Support/Bloodstream/kept`
 - **What the add-ons answered:** `~/Library/Caches/Bloodstream/answers`
+- **What the quick search looks in:** `~/Library/Caches/Bloodstream/catalog.json`
 - **The list of intros and credits:** `~/Library/Caches/Bloodstream/intros.csv.gz`
 - **The last answer about new versions:** `~/Library/Caches/Bloodstream/renewal`
 - **Subtitles it made, and what it listens with:** `~/Library/Caches/Bloodstream/listening`

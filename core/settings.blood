@@ -82,6 +82,8 @@ pub struct Settings {
     pub small_window: Option<Place> = .None
     pub look: Look = .Dark
     pub density: Density = .Cozy
+    /// Called from any app: see `shortcut.blood`.
+    pub quick: Quick = Quick {}
     /// Where films go while they are watched. Nothing for the app's own folder.
     pub folder: str = ""
     /// The VPN that films come through, by its address on a Mac and elsewhere by its name, or nothing for any connection.

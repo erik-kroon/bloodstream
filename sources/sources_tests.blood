@@ -11,6 +11,16 @@ priv layer Web.Gone(why: Trouble): Web {
     fn stop() {}
 }
 
+test "a list says by what else its titles can be found, as names or as links" {
+    let all = read_cards(r#"{"metas":[{"id":"tt1","type":"series","name":"One","cast":["Ann","Bo"],"links":[{"name":"Ann","category":"Cast"},{"name":"Cy","category":"Directors"},{"name":"Drama","category":"Genres"}],"videos":[{"id":"tt1:1:2","season":1,"episode":2,"name":"The Night"},{"season":2}]},{"name":"without an id"},7,{"id":"tt2","type":"movie","name":"Two","cast":null,"videos":"x"}]}"#)?
+    assert all.len() == 2 && all[0].people == ["Ann", "Bo", "Cy"] && all[0].episodes.len() == 1 && all[0].episodes[0].name == "The Night"
+    assert all[1].people.is_empty() && all[1].episodes.is_empty()
+    for bad in ["", "[]", "<html>", "{\"metas\":", "null"] {
+        let r: Result<Vec<bloodstream.core.Card>, Trouble> = try read_cards(bad)
+        assert match r { .Ok(none) => none.is_empty(), .Err(_) => true }
+    }
+}
+
 test "a kept answer is used while it is fresh, and when the web is gone" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let s = Shelf { folder: "/kept" }

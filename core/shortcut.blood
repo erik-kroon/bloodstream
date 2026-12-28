@@ -1,0 +1,35 @@
+/// The keys that call the quick search from any app: which they are, how a person reads them, and which would get in the way.
+namespace bloodstream.core
+
+/// A key, by its name as "space" or "f5" or by the character on it, and what is held with it.
+@derive(Eq, Show, std.Json)
+pub struct Shortcut { pub key: str = "space", pub command: bool = false, pub option: bool = true, pub control: bool = false, pub shift: bool = true }
+
+/// The quick search: whether it can be called, by which keys, and whether it has a sign in the menu bar and opens with the Mac.
+@derive(Eq, std.Json)
+pub struct Quick { pub on: bool = false, pub shortcut: Shortcut = Shortcut {}, pub in_bar: bool = true, pub at_login: bool = false }
+
+/// The keys that have a name, what a person calls them, and their number on every keyboard of a Mac.
+priv const NAMED_KEYS: [(str, str, u32); 23] = [
+    ("space", "Space", 49), ("enter", "↩", 36), ("tab", "⇥", 48), ("backspace", "⌫", 51), ("delete", "⌦", 117), ("left", "←", 123), ("right", "→", 124), ("down", "↓", 125), ("up", "↑", 126), ("home", "↖", 115), ("end", "↘", 119)
+    ("f1", "F1", 122), ("f2", "F2", 120), ("f3", "F3", 99), ("f4", "F4", 118), ("f5", "F5", 96), ("f6", "F6", 97), ("f7", "F7", 98), ("f8", "F8", 100), ("f9", "F9", 101), ("f10", "F10", 109), ("f11", "F11", 103), ("f12", "F12", 111)
+]
+
+/// The number of a key with a name. Where a character is, only the layout of the keyboard knows.
+pub fn Shortcut.key_number(s: Shortcut) -> Option<u32> { match NAMED_KEYS.find_index({ k => k.0 == s.key }) { .Some(i) => .Some(NAMED_KEYS[i].2), .None => .None } }
+
+/// "⌥⇧ Space", in the order that macOS has.
+pub fn Shortcut.words(s: Shortcut) -> str {
+    let key = match NAMED_KEYS.find_index({ k => k.0 == s.key }) { .Some(i) => NAMED_KEYS[i].1.clone(), .None => std.text.upper(s.key) }
+    "${if s.control { "⌃" } else { "" }}${if s.option { "⌥" } else { "" }}${if s.shift { "⇧" } else { "" }}${if s.command { "⌘" } else { "" }}${if s.key == "space" { " " } else { "" }}$key"
+}
+
+/// Why these keys will not do, in a sentence that says what to press instead, or nothing. Taken from every app at once, a letter could not
+/// be typed any more, and Command with a key is what other apps do their work with.
+pub fn Shortcut.trouble(s: Shortcut) -> str {
+    let is_number = s.key.len() > 1 && s.key.starts_with("f")
+    if !s.command && !s.option && !s.control { return if is_number { "" } else { "Hold ⌘, ⌥ or ⌃ with it." } }
+    if s.command && !s.option && !s.control && !s.shift { return "Other apps use ${s.words()}. Hold ⌥, ⇧ or ⌃ too." }
+    if s.option && !s.command && !s.control && s.key_number() is .None { return "${s.words()} types a letter. Hold ⌘ or ⌃ too." }
+    ""
+}

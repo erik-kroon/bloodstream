@@ -6,8 +6,8 @@ test "wishes come in their order, wake the app, and are taken once" {
         // No socket: ringing it does nothing.
         let e = Ear.open(-1)
         assert e.take().is_empty()
-        for (which, seconds) in [(0u64, 0.0f64), (1, 0.0), (2, 0.0), (3, 10.0), (4, 15.0), (5, 0.0), (6, 0.0), (7, 754.5), (8, 0.0), (9, 0.0), (10, 0.0)] { leave(e.ear, which, seconds) }
-        assert e.take() == [Wish.Play, .Pause, .Toggle, .Skip(10.0), .Skip(-15.0), .Next, .Before, .Seek(754.5), .Settings, .Pages, .Quit]
+        for (which, seconds) in [(0u64, 0.0f64), (1, 0.0), (2, 0.0), (3, 10.0), (4, 15.0), (5, 0.0), (6, 0.0), (7, 754.5), (8, 0.0), (9, 0.0), (10, 0.0), (11, 0.0), (12, 0.0), (12, 1.0)] { leave(e.ear, which, seconds) }
+        assert e.take() == [Wish.Play, .Pause, .Toggle, .Skip(10.0), .Skip(-15.0), .Next, .Before, .Seek(754.5), .Settings, .Pages, .Quit, .Find, .Opened { quietly: false }, .Opened { quietly: true }]
         assert e.take().is_empty()
         // More than anybody presses: the first ones count, and later there is room again.
         for _ in 0..40u64 { leave(e.ear, 2, 0.0) }

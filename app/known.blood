@@ -1,5 +1,5 @@
 /// Titles that the app has seen already: in the library, in the rows and in the lists. They are what a search shows from the first
-/// letter, while the add-ons are still asked.
+/// letter, while the add-ons are still asked, what the first page begins with, and what is like the one that is open.
 namespace bloodstream
 
 /// How well a name fits what was typed: 3 when it is just that, 2 when it begins so, 1 when each word typed begins one of its words,
@@ -28,4 +28,27 @@ pub fn App.known(a: App, words: str) -> Vec<bloodstream.core.Title> {
 priv fn add_fitting(mut out: Vec<(u64, bloodstream.core.Title)>, t: bloodstream.core.Title, words: str) {
     let n = fits_name(t.name, words)
     if n > 0 && !out.any({ o => o.1.id == t.id }) { out.push((n, t.clone())) }
+}
+
+/// The title at the top of the first page: that one, or else one to discover, another each day.
+pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
+    if a.going_first() is .Some(g) { return .Some(g.title.clone()) }
+    for r in a.rows { if !r.titles.is_empty() { return .Some(r.titles[a.wall.to_u64() / 86_400 % std.num.min(r.titles.len(), 7)].clone()) } }
+    .None
+}
+
+/// Titles of the same kind with most genres in common, out of all that was seen in lists.
+pub fn App.similar(a: App) -> Vec<bloodstream.core.Title> {
+    if a.desk.is_empty() { return [] }
+    let me = a.desk[0].title.clone()
+    let all: Vec<(u64, bloodstream.core.Title)> = []
+    for r in a.rows {
+        for t in r.titles {
+            if t.id == me.id || t.kind != me.kind || all.any({ x => x.1.id == t.id }) { continue }
+            let same = t.genres.filter({ g => me.genres.contains(g) }).len()
+            if same > 0 { all.push((same * 100 + t.rating.to_u64(), t.clone())) }
+        }
+    }
+    all.sort_by { x, y => y.0.cmp(x.0) }
+    [all[i].1.clone() for i in 0..std.num.min(all.len(), a.across())]
 }

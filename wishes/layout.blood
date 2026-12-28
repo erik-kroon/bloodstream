@@ -1,0 +1,42 @@
+/// Where a character is on the keyboard that somebody uses. macOS calls a key by its place, and A is not at the same one everywhere.
+namespace bloodstream.wishes
+
+@target(os: "macos")
+pub shareable extern service Layout {
+    priv fn mine() -> Option<mackit.base.Ref> = "TISCopyCurrentKeyboardLayoutInputSource"
+    priv fn latin() -> Option<mackit.base.Ref> = "TISCopyCurrentASCIICapableKeyboardLayoutInputSource"
+    priv fn part(source: mackit.base.Ref, name: mackit.base.Ref) -> Option<mackit.base.Ref> = "TISGetInputSourceProperty"
+    priv fn keyboard() -> u8 = "LMGetKbdType"
+    priv fn typed(layout: mackit.base.Ref, key: u16, what: u16, held: u32, keyboard: u32, how: u32, mut dead: u32, most: u64, mut len: u64, @ptr mut out: [u16]) -> i32 = "UCKeyTranslate"
+}
+
+/// The keys with something printed on them have these numbers, but for those of the number pad, which has its own.
+priv const PLACES: u16 = 51
+
+/// The number of the key that types `letter` with nothing held. Whoever writes in another alphabet has a Latin layout beside it, and what was
+/// chosen there counts too.
+pub fn key_that_types(letter: str) -> Option<u32> needs { mackit.base.Cf, Layout } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    if letter.is_empty() { return .None }
+    let want = std.text.decode_char(letter, 0).c
+    for source in [Layout.mine(), Layout.latin()] {
+        let .Some(s) = source else { continue }
+        let place = place_of(mackit.base.Cf.later(s), want)
+        if place is .Some(_) { return place }
+    }
+    .None
+}
+
+priv fn place_of(source: mackit.base.Ref, want: std.text.Char) -> Option<u32> needs { mackit.base.Cf, Layout } {
+    let data = Layout.part(source, mackit.base.pooled("TISPropertyUnicodeKeyLayoutData"))?
+    let layout = mackit.base.Cf.data_at(data)?
+    for key in 0..PLACES {
+        let (dead, len): (u32, u64) = (0, 0)
+        let out: Vec<u16> = Vec.filled(4, 0)
+        // `kUCKeyActionDown`, nothing held, and `kUCKeyTranslateNoDeadKeysMask`.
+        let ended = Layout.typed(layout, key, 0, 0, Layout.keyboard().to_u32(), 1, mut dead, 4, mut len, mut out.items.slice_mut(0, 4))
+        if ended == 0 && len == 1 && out[0].to_u32() == want { return .Some(key.to_u32()) }
+    }
+    .None
+}

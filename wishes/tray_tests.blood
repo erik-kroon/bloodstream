@@ -1,0 +1,53 @@
+/// What a person has while there is no window. Nothing is put into the menu bar here, and nothing is said to macOS about logging in.
+namespace bloodstream.wishes
+
+/// A menu that is shown nowhere, and the event that opens an app.
+@target(os: "macos")
+priv extern service Parts {
+    @objc("title") priv fn title(item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("performActionForItemAtIndex:") priv fn press(menu: mackit.base.Ref, i: i64)
+    @objc("keyEquivalentModifierMask") priv fn held(item: mackit.base.Ref) -> u64
+    @objc_class("NSAppleEventDescriptor") priv fn c_event() -> mackit.base.Ref
+    @objc("currentProcessDescriptor") priv fn here(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:") priv fn event(c: mackit.base.Ref, class: u32, id: u32, to: mackit.base.Ref, answer: i16, group: i32) -> mackit.base.Ref
+    @objc("descriptorWithEnumCode:") priv fn code(c: mackit.base.Ref, code: u32) -> mackit.base.Ref
+    @objc("setParamDescriptor:forKeyword:") priv fn put(event: mackit.base.Ref, part: mackit.base.Ref, key: u32)
+}
+
+test "the menu of the sign says what each line does, and shows the keys of the search" {
+    provide { Native, Bar, Parts } {
+        let pool = mackit.base.Cf.push()
+        let _ = Desk.app(Desk.c_app())
+        let e = Ear.open(-1)
+        let menu = tray_menu(e)
+        assert [Parts.title(Desk.item(menu, i) ?? menu).text() ?? "" for i in [0i64, 1, 2, 4]] == ["Search…", "Open Bloodstream", "Settings…", "Quit Bloodstream"]
+        for i in [0i64, 1, 2, 4] { Parts.press(menu, i) }
+        assert e.take() == [Wish.Find, .Pages, .Settings, .Quit]
+        // The sign itself is not needed for its menu.
+        Tray { sign: menu, menu }.show_keys(Keys { key: "space", command: false, option: true, control: false, shift: true })
+        assert Desk.item(menu, 0) is .Some(first) && Desk.key(first).text() == .Some(" ") && Parts.held(first) == (1u64 << 17 | 1u64 << 19)
+        mackit.base.Cf.release(menu)
+        mackit.base.Cf.release(e.ear)
+        mackit.base.Cf.pop(pool)
+    }
+}
+
+test "an app that opens because somebody logged in is told from one that they opened" {
+    provide { Native, Parts } {
+        let pool = mackit.base.Cf.push()
+        // `kAEOpenApplication`, as macOS sends it.
+        let event = Parts.event(Parts.c_event(), CORE, 0x6F617070, Parts.here(Parts.c_event()), -1, 0)
+        assert !is_login(.Some(event)) && !is_login(.None)
+        Parts.put(event, Parts.code(Parts.c_event(), LOGGED_IN), HOW)
+        assert is_login(.Some(event))
+        mackit.base.Cf.pop(pool)
+    }
+}
+
+test "every letter is at a place of its own on the keyboard of whoever runs this" {
+    provide { mackit.base.Cf, Layout } {
+        let seen: Set<u32> = Set.new()
+        for letter in ["a", "e", "k", "m", "q", "w", "z", "1"] { assert key_that_types(letter) is .Some(n) && seen.insert(n) }
+        assert key_that_types("") is .None && key_that_types("€") is .None
+    }
+}

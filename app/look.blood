@@ -67,6 +67,7 @@ pub fn sample(name: str) -> Option<App> {
             }
         }
         "settings" => a.page = .Section(.Settings)
+        "quick" | "quick-going" | "quick-none" | "settings-quick" | "settings-quick-keys" => a.quick_sample(name)
         "settings-channels" => {
             a.settings.addons = [a.settings.addons[0].clone(), bloodstream.core.Addon { base: bloodstream.core.Addon.list_base("https://tv.example/public/news.m3u?key=1"), name: "news", catalogs: true, streams: true }]
             a.page = .Section(.Settings)
@@ -236,6 +237,27 @@ priv fn App.renewal_sample(mut a: App, film: bloodstream.core.Title, name: str) 
     }
 }
 
+/// The quick search: with something typed that fits a name, an episode and a person, with nothing typed, with what nobody has, and its
+/// settings, also while they wait for keys.
+priv fn App.quick_sample(mut a: App, name: str) {
+    a.settings.quick.on = true
+    if name.starts_with("settings") {
+        a.page = .Section(.Settings)
+        a.bar.listens = name.ends_with("keys")
+        a.want = page_id().child("settings").child("page").child("quick").child("rows").child("login").child("switch").child("action")
+        a.settle = false
+        return
+    }
+    let all = [bloodstream.core.Card { title: t.clone(), people: ["Buster Keaton", "Duane Jones", "Cary Grant"] } for t in titles(.Movie, 0)]
+    for t in titles(.Series, 5) { all.push(bloodstream.core.Card { title: t.clone(), episodes: [bloodstream.core.Named { id: "${t.id}:1:$n", season: 1, number: n, name: ["The Night Train", "A Town Without Doors", "Nightfall"][(n - 1).to_u64()].clone(), released: "2019-04-1$n" } for n in 1..4u32] }) }
+    a.bar.catalog = bloodstream.core.Finder.new(move all)
+    a.bar.open = true
+    a.bar.going = a.onward()
+    let words = match name { "quick" => "night", "quick-none" => "qqqq", _ => "" }
+    a.bar.typed = ui.TextField { selection: ui.FieldSelection { anchor: words.len(), caret: words.len() }, value: words }
+    a.look_quickly()
+}
+
 /// The parts of a film, and of an episode as such files have them.
 priv fn sample_chapters(kind: bloodstream.core.Kind) -> Vec<bloodstream.relay.Chapter> {
     let all: Vec<(f64, str)> = if kind is .Series { [(0.0, "Recap"), (42.0, "Intro"), (132.0, "The Town"), (1900.0, "The Tent at Night"), (3700.0, "Over the Rooftops"), (5670.0, "Credits")] } else { [(0.0, "The Cemetery"), (700.0, "The Farmhouse"), (1810.0, "Boards and Nails"), (3150.0, "The Cellar"), (4120.0, "The Truck"), (5210.0, "Morning")] }
@@ -253,15 +275,21 @@ pub fn look(move a: App, path: str, large: (f32, f32), point: Option<(f32, f32)>
     let saved = false
     let theme = a.ink().theme
     // The small window is photographed for its own sake, and not when it is beside the pages.
-    let win: Win = if a.floats() && a.float.over { .Float } else { .Main }
+    let win: Win = if a.bar.open { .Quick } else if a.floats() && a.float.over { .Float } else { .Main }
     if win == .Float && a.float.at is .Some(at) { size = (at.w.to_f32(), at.h.to_f32()) }
-    let kind: ui.app.WindowKind = if win == .Float { .FloatingPanel { size: ui.app.Size { w: size.0, h: size.1 } } } else { .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } } }
+    if win == .Quick { size = (QUICK_SIZE.w, QUICK_SIZE.h) }
+    let kind: ui.app.WindowKind = if win != .Main { .FloatingPanel { size: ui.app.Size { w: size.0, h: size.1 } } } else { .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } } }
     // The first turn opens the window, the pictures come in the second, and by the last one all that fades in is there.
     for turn in 0..40u64 {
-        let _ = r.next(mut a, { _a, mut sh => sh.window_with(win, "Bloodstream", ui.app.WindowSpec { kind, theme, motion: .Instant }) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut _c => a.hear(m) })
+        let _ = r.next(mut a, { _a, mut sh => sh.window_with(win, "Bloodstream", ui.app.WindowSpec { kind, theme, motion: .Instant }) }, { id, a, mut v => match id { .Main => draw(a, mut v), .Float => draw_float(a, mut v), .Quick => draw_quick(a, mut v) } }, { mut a, move m, mut _c => a.hear(m) })
         if turn == 1 {
             let _ = show_drawn(mut a, mut r)
             r.with_window(win) { mut w =>
+                if win == .Quick {
+                    let urls = a.bar_pictures()
+                    let _ = a.bar.pictures.want(urls)
+                    for url in urls { let p = painted(url); a.bar.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), (p.width, p.height)) }
+                }
                 let urls = a.pictures_shown()
                 let _ = a.pictures.want(urls)
                 a.pictures.arrived = []

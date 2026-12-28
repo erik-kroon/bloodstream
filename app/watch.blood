@@ -36,10 +36,12 @@ pub fn App.floats(a: App) -> bool { a.float.on && a.is_watching() && (a.watch[0]
 pub fn App.is_shut(a: App) -> bool { a.float.shut && a.floats() }
 
 /// The large window goes. One that fills the screen goes back first, since macOS keeps the empty space of one that vanishes there.
-pub fn App.hides_pages(a: App) -> bool { a.is_shut() && !a.whole }
+pub fn App.hides_pages(a: App) -> bool { (a.is_shut() || a.bar.away) && !a.whole }
 
-/// Closes the large window. A film that floats plays on in its own, and the pages wait as they are. Without one this is the end.
+/// Closes the large window. A film that floats plays on in its own, and the pages wait as they are. Without one this is the end, unless
+/// Bloodstream can be called back by the quick search. Then only a film in the window ends.
 pub fn App.close_pages(mut a: App) {
+    if !a.floats() && a.stays() { a.close_film(); a.go_away(); return }
     if !a.floats() || a.float.shut { a.orders.push(.Quit); return }
     a.float.shut = true
     a.fill_screen(false)
@@ -48,6 +50,7 @@ pub fn App.close_pages(mut a: App) {
 /// The large window is wanted: from wherever it is, to the front.
 pub fn App.show_pages(mut a: App) {
     a.float.shut = false
+    a.bar.away = false
     a.orders.push(.Forward)
 }
 
@@ -593,7 +596,7 @@ pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on
 /// Closes the film for good, with no other after it. A window that filled the screen for it goes back, and when the film was all there
 /// was, the app ends with it.
 pub fn App.close_film(mut a: App) {
-    if a.is_shut() { a.orders.push(.Quit) }
+    if a.is_shut() { if a.stays() { a.go_away() } else { a.orders.push(.Quit) } }
     a.stop_watching()
     a.remember()
     a.coming = []

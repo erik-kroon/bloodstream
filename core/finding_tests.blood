@@ -1,0 +1,110 @@
+/// Finding a title by what somebody remembers of it.
+namespace bloodstream.core
+
+priv fn film_card(id: str, name: str, year: str, people: [str]) -> Card { Card { title: Title { id: id.clone(), name: name.clone(), year: year.clone() }, people: people.to_vec() } }
+priv fn show_card(id: str, name: str, year: str, people: [str], episodes: [str]) -> Card {
+    let c = film_card(id, name, year, people)
+    c.title.kind = .Series
+    c.episodes = [Named { id: "$id:1:${i + 1}", season: 1, number: (i + 1).to_u32(), name: episodes[i].clone() } for i in 0..episodes.len()]
+    c
+}
+
+/// What most people want is first.
+priv fn shelf() -> Finder {
+    Finder.new([
+        film_card("m1", "The Matrix Reloaded", "2003", ["Keanu Reeves", "Laurence Fishburne"])
+        film_card("m2", "The Matrix", "1999", ["Keanu Reeves", "Laurence Fishburne", "Lana Wachowski"])
+        film_card("sm", "Spider-Man: No Way Home", "2021", ["Tom Holland", "Zendaya"])
+        film_card("am", "Amélie", "2001", ["Audrey Tautou"])
+        film_card("we", "WALL·E", "2008", ["Ben Burtt"])
+        film_card("r2", "Rocky II", "1979", ["Sylvester Stallone"])
+        film_card("d2", "Dune: Part Two", "2024", ["Zendaya"])
+        film_card("cc", "Cast Away", "2000", ["Tom Hanks", "Helen Hunt"])
+        film_card("fg", "Forrest Gump", "1994", ["Tom Hanks", "Robin Wright"])
+        film_card("ju", "Juno", "2007", ["Elliot Page"])
+        film_card("th", "Tom and Huck", "1995", ["Jonathan Taylor Thomas"])
+        show_card("bb", "Breaking Bad", "2008–2013", ["Bryan Cranston", "Aaron Paul"], ["Pilot", "Cat's in the Bag...", "Ozymandias", "Felina"])
+        show_card("fr", "Friends", "1994–2004", ["Jennifer Aniston"], ["Pilot", "The One with the Sonogram", "The One with the Thumb", "The One with the Candy Hearts", "The One with the Butt", "The One with the Blackout"])
+        show_card("of", "The Office", "2005–2013", ["Steve Carell"], ["Pilot", "Diversity Day"])
+        film_card("op", "The Office Party", "1976", [])
+        film_card("ye", "1994", "2021", [])
+    ])
+}
+
+/// The ids that `typed` finds, the best first, an episode by its own id.
+priv fn finds(typed: str) -> Vec<str> {
+    let f = shelf()
+    [match h.episode { .Some(e) => f.cards[h.card].episodes[e].id.clone(), .None => f.cards[h.card].title.id.clone() } for h in f.find(Query.read(typed))]
+}
+
+test "a name is found by all of it, by its beginning and by words from it, and the nearest name comes first" {
+    assert finds("the matrix") == ["m2", "m1"] && finds("matrix") == ["m2", "m1"] && finds("MATR") == ["m2", "m1"]
+    assert finds("reloaded matrix") == ["m1"] && finds("office")[0] == "of" && finds("the office par") == ["op"]
+    assert finds("matrix nonsense").is_empty() && finds("").is_empty() && finds("  ?!").is_empty()
+}
+
+test "how somebody writes it does not matter: accents, marks, joined words and numbers" {
+    for (typed, id) in [("amelie", "am"), ("AMÉLIE", "am"), ("spiderman", "sm"), ("spider man", "sm"), ("spider-man no way", "sm"), ("walle", "we"), ("wall-e", "we"), ("rocky 2", "r2"), ("rocky ii", "r2"), ("rocky two", "r2"), ("dune 2", "d2"), ("dune part ii", "d2"), ("cats in the bag", "bb:1:2"), ("cat’s in the bag", "bb:1:2")] {
+        let found = finds(typed)
+        assert "$typed ${std.text.join(found, " ")}" == "$typed $id"
+    }
+}
+
+test "a year narrows it down, and finds what came out then when it is all there is" {
+    assert finds("matrix 1999") == ["m2"] && finds("breaking bad 2010") == ["bb"]
+    // A film that is called like the year comes before those of that year.
+    assert finds("1994") == ["ye", "fg", "fr"]
+}
+
+test "a person finds what they are in, and says who it was" {
+    let f = shelf()
+    assert finds("tom hanks") == ["cc", "fg"] && finds("hanks") == ["cc", "fg"] && finds("tom hanks 1994") == ["fg"] && finds("wachowski") == ["m2"]
+    let hit = f.find(Query.read("robin wri"))[0]
+    assert f.cards[hit.card].people[hit.person ?? 9] == "Robin Wright"
+    // The names of two people are not one.
+    assert finds("tom wright").is_empty()
+    // Nor are the first letters of a show together with a word from one of its episodes.
+    let g = Finder.new([show_card("ha", "Hannibal", "2013", [], ["Tome-wan"]), film_card("cc", "Cast Away", "2000", ["Tom Hanks"])])
+    assert g.cards[g.find(Query.read("tom ha"))[0].card].title.id == "cc"
+}
+
+test "an episode is found by its name, with its show or without, and by its number" {
+    assert finds("ozymandias") == ["bb:1:3"] && finds("breaking bad ozy") == ["bb:1:3"] && finds("friends sonogram") == ["fr:1:2"]
+    assert finds("breaking bad s1e4") == ["bb:1:4"] && finds("breaking bad 1x02") == ["bb:1:2"] && finds("breaking bad s9e9").is_empty()
+    assert finds("pilot") == ["bb:1:1", "fr:1:1", "of:1:1"]
+    // Many of one show do not push away all others.
+    assert finds("the one with").len() == 4
+}
+
+test "a season and an episode are understood in the words that people use" {
+    for typed in ["breaking bad s1e4", "breaking bad season 1 episode 4", "breaking bad episode 4 season 1", "breaking bad s1 e4", "breaking bad s01 ep04", "breaking bad season one episode four", "episode 4 of season 1 of breaking bad", "braeking bad episode 4 season 1"] {
+        assert "$typed ${std.text.join(finds(typed), " ")}" == "$typed bb:1:4"
+        // An add-on is asked for the show alone.
+        assert Query.read(typed).said().ends_with("bad")
+    }
+    assert finds("breaking bad season 1") == ["bb:1:1", "bb:1:2", "bb:1:3", "bb:1:4"] && finds("breaking bad episode 2") == ["bb:1:2"]
+    // Nothing goes away while somebody types the rest of it.
+    for typed in ["breaking bad sea", "breaking bad season", "breaking bad ep"] { assert finds(typed) == ["bb"] && Query.read(typed).loose }
+    // It can be a name as well.
+    assert Query.read("season 1").said() == "season 1" && Query.literal("star wars episode 4").said() == "star wars episode 4" && Query.read("wall e").said() == "wall e"
+}
+
+test "a word with a wrong letter finds what was meant, but never in place of one that is there" {
+    for (typed, id) in [("matrx", "m2"), ("martix", "m2"), ("ozymandis", "bb:1:3"), ("braking bad", "bb"), ("forest gump", "fg")] { assert "$typed ${finds(typed)[0]}" == "$typed $id" }
+    assert finds("june") == ["ju"] && finds("juno") == ["ju"] && finds("xyzzy").is_empty()
+}
+
+test "a title that two lists have is there once, with what both know of it" {
+    let f = Finder.new([show_card("bb", "Breaking Bad", "2008", ["Bryan Cranston"], ["Pilot"]), show_card("bb", "Breaking Bad", "2008", ["Anna Gunn"], ["Pilot", "Felina"])])
+    assert f.cards.len() == 1 && f.cards[0].people == ["Bryan Cranston", "Anna Gunn"] && f.cards[0].episodes.len() == 2
+    assert f.find(Query.read("gunn")).len() == 1 && f.find(Query.read("felina"))[0].episode == .Some(1)
+}
+
+test "a title that is on no card can be compared too" {
+    let q = Query.read("matrix 1999")
+    let named: fn(str, str) -> Title = { name, year => Title { id: "x", name: name.clone(), year: year.clone() } }
+    assert q.fits(named("The Matrix", "1999")) > q.fits(named("The Matrix Revisited", "1999")) && q.fits(named("The Matrix Revisited", "1999")) > 0
+    assert Query.read("hosue of crads").fits(named("House of Cards", "2013")) > 0 && Query.read("hosue of crads").names(named("House of Cards", "2013"))
+    assert Query.read("office").names(named("The Office", "2005")) && !Query.read("office").names(named("The Office Party", "1976")) && !Query.read("lost").names(named("Last", "2010"))
+    assert q.fits(named("The Matrix", "2003")) == 0 && Query.read("").fits(named("The Matrix", "1999")) == 0
+}

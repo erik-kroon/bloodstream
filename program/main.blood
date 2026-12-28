@@ -51,7 +51,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     // A rehearsal stays as it is.
     if rehearsal is .None { places.app = renewable(program, std.sys.Env.var("HOME") ?? "") }
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    provide { std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.sound.Codecs, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, MainLoop, Ignition.Itself(program, tmp) } {
+    provide { std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.sound.Codecs, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, bloodstream.wishes.Bar, bloodstream.wishes.Layout, bloodstream.wishes.Logins, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, MainLoop, Ignition.Itself(program, tmp) } {
         if std.os.target() is .MacOs {
             provide { bloodstream.sources.mac.Net, bloodstream.sources.mac.Web.Mac } { run_bloodstream(places, move rehearsal) }
         } else {

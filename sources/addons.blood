@@ -152,6 +152,27 @@ pub fn read_detail(body: [u8]) -> bloodstream.core.Detail fails { Trouble } {
     d
 }
 
+/// So many of those who are in it are kept at most: whoever is named after them hardly anybody looks for.
+priv const MOST_PEOPLE: u64 = 12
+
+/// The titles of a list with all that they can be found by, where the add-on says that much: who is in them and who made them, either as
+/// names or as links, and what the episodes are called.
+pub fn read_cards(body: [u8]) -> Vec<bloodstream.core.Card> fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let out: Vec<bloodstream.core.Card> = []
+    each(c, "metas") { m => if read_title(m) is .Some(title) {
+        let named = texts(m, "cast")
+        named.append_move(texts(m, "director"))
+        each(m, "links") { l => if std.text.lower(said(l, "category")) is "cast" | "actor" | "actors" | "director" | "directors" { named.push(said(l, "name")) } }
+        let d = bloodstream.core.Detail { title }
+        for p in named { if !p.is_empty() && d.cast.len() < MOST_PEOPLE && !d.cast.contains(p) { d.cast.push(p.clone()) } }
+        each(m, "videos") { v => if read_episode(v) is .Some(e) { d.episodes.push(e) } }
+        out.push(d.card())
+    } }
+    out
+}
+
 priv fn read_episode(v: std.json.Cursor) -> Option<bloodstream.core.Episode> {
     let id = said(v, "id")
     if id.is_empty() { return .None }

@@ -64,6 +64,8 @@ pub fn Pictures.stock(mut p: Pictures, urls: [str]) -> Vec<str> {
 /// One came, or it did not. One that did not is not asked for again until it was let go of.
 pub fn Pictures.land(mut p: Pictures, url: str, move pixels: Option<Pixels>) {
     let .Some(h) = p.held.lookup(url) else { return }
+    // Somebody else asked for the same one, and here it is already.
+    if h.fetched is .Here(_) { return }
     match move pixels {
         .Some(px) => p.arrived.push((url.clone(), px))
         .None => p.held.insert(url.clone(), Held { fetched: .Missing, ..h })
