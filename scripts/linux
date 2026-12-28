@@ -75,6 +75,9 @@ exec $(command -v "$cc") -DUI_LINUX_HAS_WGPU=1 -I"$wgpu/include" -L"$wgpu/lib" -
 CC
 chmod +x "$wgpu/bin/clang"
 export BLOOD_CC="$wgpu/bin/clang"
+# On arm64 Blood makes code for newer cores, and an older one, such as the Cortex-A72 of a Raspberry Pi 4, stops at the first
+# instruction that it does not know. A core without asimddp is one of those.
+if [ "$(uname -m)" = aarch64 ] && [ -z "${BLOOD_CPU:-}" ] && ! grep -qw asimddp /proc/cpuinfo; then export BLOOD_CPU=generic; fi
 
 blood pkg fetch >/dev/null
 blood build bloodstream.main -o build/bloodstream
