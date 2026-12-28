@@ -105,6 +105,7 @@ priv fn App.likely_in_menu(a: App) -> Vec<ui.Id> {
             let inside: Vec<u64> = match w.playable { .Some(p) => [c.number for c in p.captions], .None => [] }
             [list.index(match a.captions_on() { .Off => 0, .Inside(n) => 1 + (inside.find_index({ x => x == n }) ?? 0), .Outside(n) => 1000 + n, .Made(t) => if t is .English { MADE + 1 } else { MADE } })]
         }
+        .Under => { let all = a.under_rows(); [menu_id().child("under").child("list").index(match all.find_index({ c => c == w.under }) { .Some(i) => 1 + i, .None => 0 })] }
         .Sources => { let now = match w.source { .Some(s) => s.key(), .None => "" }; [menu_id().child("sources").child("list").index(w.sources.find_index({ s => s.key() == now }) ?? 0)] }
         .Quality => [menu_id().child("quality").index(a.qualities().find_index({ o => o.on }) ?? 0)]
         .Cast => if a.is_on_airplay() { [airplay_id()] } else { [] }

@@ -5,7 +5,7 @@ namespace bloodstream
 /// Everything that Bloodstream asks of the computer. The program provides it. What only a Mac has is asked for only there: what begins
 /// with `std.os.target() is .MacOs` is not in the program for Linux at all.
 pub bundle Computer = {
-    std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
+    std.os.Libc, ui.WindowHost, ui.MacUnsafeHost, bloodstream.player.Av, bloodstream.player.Mpv, bloodstream.window.AppKit, bloodstream.window.Layers, bloodstream.window.Power, bloodstream.window.Panels, bloodstream.wishes.Desk, bloodstream.wishes.Bar, bloodstream.wishes.Layout, bloodstream.wishes.Logins, mackit.base.Cf, mackit.base.Runtime, bloodstream.engine.Sockets, bloodstream.sources.Web, MainLoop,
     std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Dns, std.sys.Unix, std.sys.Poll, std.sys.Random,
     std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks, bloodstream.sound.Codecs
 }
@@ -76,6 +76,8 @@ pub struct Screen {
     /// The small window is dressed, and where it was and where the pointer was when that took hold of it.
     priv dressed: u64 = 0
     priv grabbed: Option<(bloodstream.window.Rect, bloodstream.window.Spot)> = .None
+    /// What the quick search needs of macOS: see `summon.blood`.
+    pub summon: Summon = Summon {}
 }
 
 /// Opens Bloodstream with its things in `places`, and runs it until it is closed: with a window, or without one when it is a
@@ -150,13 +152,20 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
     let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
     let screen = Screen { rehearsal: headless }
+    // Before the first turn, in which macOS says how the app was opened.
+    if !headless && std.os.target() is .MacOs {
+        let ear = bloodstream.wishes.Ear.open(lanes.ringer())
+        ear.hear_opening()
+        screen.ear = .Some(ear)
+        a.open_quietly()
+    }
     let bell = lanes.bell()
     let status: u8 = 0
     loop {
         stamp(mut a)
         let look_at: Option<u64> = if headless { .Some(script[0].wake_at(a.now)) } else { .None }
         let desktop = if screen.bus.is_empty() { -1 } else { screen.bus[0].socket() }
-        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, desktop, look_at) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
+        let going = r.next(mut a, { a, mut sh => declare(a, mut sh, bell, desktop, look_at) }, { id, a, mut v => match id { .Main => draw(a, mut v), .Float => draw_float(a, mut v), .Quick => draw_quick(a, mut v) } }, { mut a, move m, mut c => hear_now(mut a, move m, mut c) })
         if !going { break }
         if headless { turn_main_loop() }
         let changed = after_turn(mut a, mut r, lanes, hands, relay, mut screen)
@@ -167,7 +176,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
             }
         }
         // Nobody sees the pages while their window is closed, and when it comes back it is drawn anew.
-        if changed { if a.hides_pages() { r.invalidate(.Float) } else { r.invalidate_all() }; r.wake_now() }
+        if changed { if a.hides_pages() { for id in [Win.Float, .Quick] { if r.is_open(id) { r.invalidate(id) } } } else { r.invalidate_all() }; r.wake_now() }
     }
     // The place is kept, and the films rest.
     a.stop_watching()
@@ -183,6 +192,7 @@ priv fn window_loop(mut a: App, lanes: Lanes, hands: Hands, relay: bloodstream.r
 priv fn leave_window(mut screen: Screen) needs { Computer } {
     close_bus(mut screen)
     if !(std.os.target() is .MacOs) { return }
+    leave_tray(mut screen)
     if screen.ear is .Some(ear) { if screen.heard { ear.tell(.None) }; ear.close() }
     if screen.window is .Some(w) { w.close() }
 }
@@ -192,9 +202,14 @@ priv fn hear_now(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) needs { std.sys.C
     stamp(mut a)
     // Whatever is typed on a page is looked for, so the search field has the focus after everything that is done there.
     let typing = m is .Ready || m.is_press()
+    let bar = m is .Quick(.Ready)
+    if m.is_press() { a.bar.listens = false }
     a.hear(m)
-    if typing && !a.shows_film() { c.focus(SEARCH_FIELD) }
+    if bar { c.focus(QUICK_FIELD) } else if typing && !a.shows_film() { c.focus(a.wants_keys()) }
 }
+
+/// The field that has the keys on every page, but while Settings take new ones for the quick search.
+fn App.wants_keys(a: App) -> ui.Id { if a.listens() { KEYS_FIELD } else { SEARCH_FIELD } }
 
 /// Takes the pick where the keys and the pointer want it. What it says goes back to the app as if it had been pressed.
 priv fn follow_pick(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost, std.sys.Clock } {
@@ -203,7 +218,7 @@ priv fn follow_pick(mut a: App, mut r: ui.app.Runner<Win, Msg>) -> bool needs { 
     let errand = a.tend_pick(mut slot.session.scene)
     let typing = slot.session.scene.eph.focus
     r.restore_slot(ix, move slot)
-    let lost = !a.shows_film() && typing != SEARCH_FIELD && typing != ADDRESS_FIELD
+    let lost = !a.shows_film() && typing != a.wants_keys() && (typing != ADDRESS_FIELD || a.listens())
     if lost { let _ = r.send(mut a, Win.Main, .Ready, { mut a, move m, mut c => hear_now(mut a, move m, mut c) }) }
     match move errand {
         .Nothing => lost
@@ -234,6 +249,11 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, desktop: i32,
         }
         sh.on_close(.CloseFilm)
     }
+    if a.bar.open && a.bar.at is .Some(at) {
+        sh.window_with(Win.Quick, "Quick search", ui.app.WindowSpec { kind: .FloatingPanel { size: QUICK_SIZE, origin: .Some(ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() }), close: .Close }, theme: a.ink().theme })
+        sh.on_change { info => .Quick(.Keys(info.focused)) }
+        sh.on_close(.Quick(.Close))
+    }
     sh.fd(bell, .Woke)
     if desktop >= 0 { sh.fd(desktop, .Woke) }
     if a.is_watching() {
@@ -246,6 +266,8 @@ priv fn declare(a: App, mut sh: ui.app.Shell<Win, Msg>, bell: i32, desktop: i32,
         if a.controls() is .Until(at) { sh.at("controls", host_time(a, at), .Frame) }
     }
     if a.keeping_wakes() is .Some(at) { sh.at("keeping", host_time(a, at), .Second) }
+    if a.catalog_wakes() is .Some(at) { sh.at("catalog", host_time(a, at), .Woke) }
+    for (name, at) in [("add-ons", a.bar.ask_at), ("opening", a.bar.opens_by)] { if at is .Some(t) { sh.at(name, host_time(a, t), .Woke) } }
     if a.tunnels_wake() is .Some(at) { sh.at("tunnels", host_time(a, at), .Woke) }
     if a.renewal_wakes() is .Some(at) { sh.at("renewal", host_time(a, at), .Woke) }
     if !a.notice.is_empty() { sh.at("notice", host_time(a, a.notice_until), .Second) }
@@ -270,12 +292,14 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     for d in move lanes.collect() { a.land(d); changed = true }
     for o in move std.mem.take(mut a.orders) { obey(mut a, mut r, mut screen, o); changed = true }
     // After the orders: only a window that is there can be told to fill the screen, and one of them is to bring it back.
-    if tend_window(mut a, mut r, mut screen, lanes.ringer()) { changed = true }
+    if tend_window(mut a, mut r, mut screen) { changed = true }
     if follow_film(mut a, mut r, mut screen, relay) { changed = true }
     if show_drawn(mut a, mut r) { changed = true }
     if tend_beam(mut a, mut screen) { changed = true }
     if tend_plane(mut a, r, mut screen) { changed = true }
+    if tend_summon(mut a, mut r, mut screen) { changed = true }
     if show_pictures(mut a, mut r) { changed = true }
+    if show_bar_pictures(mut a, mut r) { changed = true }
     tend_sleep(a, mut screen)
     // Nothing of this computer is open to the network but the film that a television plays, or is about to.
     if !a.opens_door() { relay.shut_door() }
@@ -285,6 +309,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     hands.tell_listen(if a.is_watching() && a.watch[0].captions is .Made(_) { a.watch[0].making.round } else { 0 })
     hands.tell_beam(a.wants_beam())
     a.tell_kept(hands)
+    hands.tell_words(a.bar.words)
     hands.tell_tunnel(a.settings.tunnel)
     hands.tell_coming(if a.is_watching() && a.goes_on() && !a.coming.is_empty() { a.coming[0].try_number } else { 0 })
     lanes.hand_out(std.mem.take(mut a.jobs), hands)
@@ -319,7 +344,7 @@ priv fn keep_awake(on: bool, mut screen: Screen) needs { std.sys.Process } {
 
 /// What macOS says of the window: whether it fills the screen, by the app's own button, by the green one or by the menu, and where its
 /// lights are. Has it go where the person wants it, and puts the pointer away while a film plays with nothing over it.
-priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, bell: i32) -> bool needs { Computer } {
+priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen) -> bool needs { Computer } {
     let handle = r.window_handle(Win.Main)
     if handle == 0 { return false }
     if !(std.os.target() is .MacOs) { return tend_plain_window(mut a, handle) }
@@ -327,12 +352,7 @@ priv fn tend_window(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
         let w = bloodstream.window.Watch.open(handle)
         screen.window = .Some(w)
         // Not in a rehearsal: that has no window, and the media keys are the person's.
-        if w.is_real() {
-            let ear = bloodstream.wishes.Ear.open(bell)
-            ear.fill_menu("Bloodstream")
-            ear.hear_app()
-            screen.ear = .Some(ear)
-        }
+        if w.is_real() && screen.ear is .Some(ear) { ear.fill_menu("Bloodstream"); ear.hear_app() }
         screen.journey = bloodstream.window.Journey.from(w.news())
     }
     let .Some(w) = screen.window else { return false }
@@ -437,6 +457,7 @@ priv fn obey(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, o: 
         .Gather => if chance(16) is .Some(key) && number_of_chance() is .Some(me) { a.gather(key, me) }
         .Join(i) => if number_of_chance() is .Some(me) { a.join(i, me) }
         .Renew => if a.hand_place_over() { r.request_quit() }
+        .AtLogin(on) => put_at_login(mut a, on)
         .Quit => r.request_quit()
     }
 }
@@ -573,7 +594,10 @@ priv fn said_to(a: App, url: str) -> Vec<(str, str)> { if a.is_watching() && a.w
 priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Screen, relay: bloodstream.relay.Relay) -> bool needs { Computer } {
     if screen.player.is_empty() { return false }
     screen.player[0].tend()
-    if WHOLE { screen.player[0].take(wanted_tracks(a)) }
+    // Of a film from the relay macOS has only the sound that was picked, and the relay says the words.
+    let reads = WHOLE || a.plays_address()
+    if reads { screen.player[0].take(wanted_tracks(a)) }
+    if a.plays_address() && screen.player[0].found() is .Some(found) { a.take_found(found) }
     let changed = false
     if screen.player[0].picture() is .Some(pic) {
         screen.pictures += 1
@@ -603,7 +627,9 @@ priv fn follow_film(mut a: App, mut r: ui.app.Runner<Win, Msg>, mut screen: Scre
     a.watch[0].ahead = p.ahead()
     a.follow(p.state(), p.time(), p.length())
     if a.is_watching() {
-        a.watch[0].said = if WHOLE && a.watch[0].captions is .Inside(_) { screen.player[0].said() } else { said_now(a, relay) }
+        let (first, under) = if reads { screen.player[0].said() } else { ("", "") }
+        a.watch[0].said = if reads && a.watch[0].captions is .Inside(_) { first } else { said_now(a, relay, false) }
+        a.watch[0].under_said = if reads && a.watch[0].under is .Inside(_) { under } else { said_now(a, relay, true) }
         if a.watch[0].last_lines.is_empty() && a.watch[0].playable is .Some(p) { a.watch[0].last_lines = relay.last_lines(p.key) }
         // No sound could be made of DTS or TrueHD, part after part: another source is better than a silent film.
         let deaf = match a.watch[0].playable { .Some(p) => relay.gives_up(p.key), .None => false }
@@ -619,17 +645,18 @@ fn wanted_tracks(a: App) -> bloodstream.player.Tracks {
     let w = a.watch[0]
     let .Some(p) = w.playable else { return none }
     let sound: Option<u64> = if p.sounds.find_index({ c => c.number == p.sound }) is .Some(i) { .Some(p.sounds[i].place) } else { .None }
-    let words: Option<u64> = match w.captions { .Inside(n) => if p.captions.find_index({ c => c.number == n }) is .Some(i) { .Some(p.captions[i].place) } else { .None }, _ => .None }
-    bloodstream.player.Tracks { sound, words, later: w.shift, drawn: a.has_pictures_on() }
+    let place: fn(Captions, Vec<bloodstream.relay.Choice>) -> Option<u64> = { which, all => if which is .Inside(n) && all.find_index({ c => c.number == n }) is .Some(i) { .Some(all[i].place) } else { .None } }
+    bloodstream.player.Tracks { sound, words: place(w.captions, p.captions), later: w.shift, drawn: a.has_pictures_on(), under: place(w.under, p.captions), under_later: w.under_shift }
 }
 
-/// What the subtitles say now: from inside the film through the relay, or from a file of an add-on.
-priv fn said_now(a: App, relay: bloodstream.relay.Relay) -> str {
-    let w = a.watch[0]
-    match w.captions {
+/// What the subtitles say now, or those `under` them: from inside the film through the relay, or from a file of their own.
+priv fn said_now(a: App, relay: bloodstream.relay.Relay, under: bool) -> str {
+    let w: view Watching = a.watch[0]
+    let (which, at) = if under { (w.under, w.time - w.under_shift) } else { (w.captions, w.time - w.shift) }
+    match which {
         .Off => ""
-        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, w.time - w.shift), .None => "" }
-        .Outside(_) | .Made(_) => bloodstream.media.text_at(w.lines, w.time - w.shift)
+        .Inside(n) => match w.playable { .Some(p) => relay.caption(p.key, n, at), .None => "" }
+        .Outside(_) | .Made(_) => if under { bloodstream.media.text_at(w.under_lines, at) } else { bloodstream.media.text_at(w.lines, at) }
     }
 }
 

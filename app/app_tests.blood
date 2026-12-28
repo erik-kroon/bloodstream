@@ -171,8 +171,8 @@ test "however small pictures are, a window is never handed more than it takes, a
 test "of many subtitles a few of each language are offered, and the person's own first" {
     let a = started()
     a.hear(.Play { title: film(), video: FILM })
-    let all: Vec<bloodstream.sources.Caption> = []
-    for language in ["spa", "eng", "ces"] { for i in 0..9u64 { all.push(bloodstream.sources.Caption { language: language.clone(), url: "https://words/$language$i" }) } }
+    let all: Vec<bloodstream.core.Caption> = []
+    for language in ["spa", "eng", "ces"] { for i in 0..9u64 { all.push(bloodstream.core.Caption { language: language.clone(), url: "https://words/$language$i" }) } }
     a.land(.Captions { video: FILM, all })
     let offered = [c.language.clone() for c in a.watch[0].offered]
     assert offered.len() == 15 && offered[0] == "eng" && offered[4] == "eng" && offered[5] == "ces" && offered[14] == "spa"
@@ -399,7 +399,7 @@ test "subtitles that were turned off stay off, for what comes late and for the n
     a.hear(.PickCaptions(.Off))
     a.choose_captions()
     let (title, video) = (a.watch[0].title.clone(), a.watch[0].video.clone())
-    a.land(.Captions { video, all: [bloodstream.sources.Caption { language: "eng", url: "https://x" }] })
+    a.land(.Captions { video, all: [bloodstream.core.Caption { language: "eng", url: "https://x" }] })
     assert a.watch[0].captions == .Off
     a.hear(.NextEpisode)
     assert a.wants_captions().is_empty() && a.library.captions(title.id) == "off"

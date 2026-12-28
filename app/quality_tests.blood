@@ -21,7 +21,9 @@ priv fn opens(mut a: App) -> str {
 
 /// What was asked to open is there, and its first picture is so large.
 priv fn begins(mut a: App, picture: (u64, u64)) {
-    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(address_film("https://web")) })
+    // The player gets the very address of the source.
+    let url = match a.watch[0].source { .Some(s) => if s.hash.is_empty() { s.url.clone() } else { "https://web" }, .None => "https://web" }
+    a.land(.Opened { try_number: a.watch[0].try_number, file: 0, film: .Ok(address_film(url)) })
     a.saw_picture(picture)
 }
 
@@ -67,7 +69,7 @@ test "another quality goes on where the film was, paused as it was, and with the
     a.hear(.PickQuality(.Some(.P720)))
     assert opens(mut a) == "https://web/1280.m3u8" && a.watch[0].menu is .Closed
     begins(mut a, (1280, 534))
-    assert a.orders.contains(.Open { url: "https://web", start: 1200.0 }) && a.watch[0].paused && offers(a) == "1080p, *720p, 480p"
+    assert a.orders.contains(.Open { url: "https://web/1280.m3u8", start: 1200.0 }) && a.watch[0].paused && offers(a) == "1080p, *720p, 480p"
     // The one that plays already is only a way to close the menu.
     a.hear(.PickQuality(.Some(.P720)))
     assert opens(mut a) == "" && a.watch[0].stage is .Playing

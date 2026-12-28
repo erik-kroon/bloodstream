@@ -1,0 +1,103 @@
+/// Two subtitles at once, and those that a source brings along: what comes on by itself, what stays, and what happens when a file does not come.
+namespace bloodstream
+
+/// Someone who reads English, and Persian under it.
+priv fn two_with(inside: [bloodstream.relay.Choice], offered: [bloodstream.core.Caption]) -> App {
+    let a = film_with(inside, offered)
+    a.settings.under = "per"
+    a.choose_captions()
+    a
+}
+
+priv fn both_on(a: App) -> (Captions, Captions) { (a.watch[0].captions, a.watch[0].under) }
+priv fn own_words(language: str, url: str) -> bloodstream.core.Caption { bloodstream.core.Caption { language: language.clone(), url: url.clone(), own: true } }
+priv fn words_come(mut a: App, url: str, text: str) {
+    let lines: Vec<bloodstream.media.Line> = if text.is_empty() { [] } else { [bloodstream.media.Line { from: 0.0, to: 9000.0, text: text.clone() }] }
+    a.land(.CaptionFile { url: url.clone(), try_number: a.watch[0].try_number, lines })
+}
+
+test "both languages come on by themselves, from inside the film or from files, however a language is written" {
+    assert both_on(two_with([text(3, "eng"), text(4, "fas")], [])) == (.Inside(3), .Inside(4))
+    assert both_on(two_with([text(3, "eng")], [from_addon("fa")])) == (.Inside(3), .Outside(0))
+    assert both_on(two_with([], [from_addon("Farsi"), from_addon("en")])) == (.Outside(1), .Outside(0))
+    // Pictures have places of their own, so nothing that is pictures goes under anything. Forced ones are not all that is said.
+    assert both_on(two_with([text(3, "eng"), prints(4, "per")], [])) == (.Inside(3), .Off)
+    assert both_on(two_with([text(3, "eng"), bloodstream.relay.Choice { forced: true, ..text(4, "per") }], [])) == (.Inside(3), .Off)
+    // Who asked for one language gets one.
+    assert both_on(film_with([text(3, "eng"), text(4, "fas")], [])) == (.Inside(3), .Off)
+}
+
+test "without the first language the second is read alone, until the first comes, and one file with both is enough" {
+    let a = two_with([], [from_addon("per")])
+    assert both_on(a) == (.Outside(0), .Off)
+    a.land(.Captions { video: FILM, all: [from_addon("eng")] })
+    let w: view Watching = a.watch[0]
+    assert w.language_of_captions(w.captions) == "eng" && w.language_of_captions(w.under) == "per"
+    assert both_on(two_with([], [from_addon("per"), from_addon("English + Farsi")])) == (.Outside(1), .Off)
+}
+
+test "C turns both off and on, and a second one that was turned off stays off for the next film from the same title" {
+    let a = two_with([text(3, "eng"), text(4, "per")], [])
+    a.hear(captions_switch(a, a.watch[0]))
+    assert both_on(a) == (.Off, .Off) && !a.can_read_two()
+    a.hear(captions_switch(a, a.watch[0]))
+    assert both_on(a) == (.Inside(3), .Inside(4))
+    a.hear(.PickUnder(.Off))
+    a.choose_captions()
+    assert both_on(a) == (.Inside(3), .Off) && a.library.under(FILM) == "off" && a.jobs.any({ j => j is .SaveLibrary(_) })
+    // One that was picked by hand is the language for this title.
+    a.hear(.PickUnder(.Inside(4)))
+    assert a.library.under(FILM) == "per" && a.wants_under() == "per"
+}
+
+test "nobody reads the same twice: what is picked as the first leaves the place under it" {
+    let a = two_with([text(3, "eng"), text(4, "per"), text(5, "ger")], [])
+    a.hear(.PickCaptions(.Inside(4)))
+    assert both_on(a) == (.Inside(4), .Off)
+    a.hear(.PickUnder(.Inside(4)))
+    assert a.watch[0].under == .Off
+    a.settings.subtitles = "eng"
+    a.hear(.Choose { which: .Subtitles, word: "per" })
+    assert a.settings.under == ""
+}
+
+test "subtitles that do not come give their place to others in the language, and only the last ones are said to be missing" {
+    let a = film_with([], [own_words("eng", "https://one"), own_words("eng", "https://two")])
+    a.choose_captions()
+    a.hear(.OpenMenu(.Captions))
+    words_come(mut a, "https://one", "")
+    assert a.watch[0].captions == .Outside(1) && a.notice.is_empty() && a.watch[0].menu == .Captions
+    assert a.jobs.any({ j => j is .CaptionFile { url, .. } && url == "https://two" })
+    words_come(mut a, "https://two", "")
+    assert a.notice == "Those subtitles did not come." && a.watch[0].menu == .Captions
+    // The same under the first, which stay as they are.
+    let b = two_with([text(3, "eng")], [own_words("per", "https://p1"), own_words("fa", "https://p2")])
+    words_come(mut b, "https://p1", "")
+    assert both_on(b) == (.Inside(3), .Outside(1)) && b.notice.is_empty()
+    words_come(mut b, "https://p2", "سلام")
+    assert b.watch[0].under_lines.len() == 1 && b.watch[0].lines.is_empty()
+}
+
+test "another source keeps what is on by its address, and loses only what came with the one before" {
+    let a = two_with([], [own_words("eng", "https://own/en"), from_addon("per")])
+    words_come(mut a, "https://words/per", "سلام")
+    let next = source("Film 720p", "b")
+    next.captions = [own_words("swe", "https://own/sv")]
+    a.jobs = []
+    a.open_source(next)
+    let w: view Watching = a.watch[0]
+    assert [o.url.clone() for o in w.offered] == ["https://own/sv", "https://words/per"]
+    assert both_on(a) == (.Off, .Outside(1)) && w.under_lines.len() == 1 && !a.jobs.any({ j => j is .CaptionFile { .. } })
+    // And add-ons that answer late do not push away what the source has.
+    a.land(.Captions { video: FILM, all: [from_addon("eng"), from_addon("per")] })
+    assert a.watch[0].offered[0].url == "https://own/sv" && a.watch[0].offered.len() == 3
+}
+
+test "each of the two is moved by itself, and is so again with the same source" {
+    let a = two_with([text(3, "eng"), text(4, "per")], [])
+    a.hear(.ShiftWords(0.25))
+    a.hear(.ShiftUnder(-0.5))
+    assert a.watch[0].shift == 0.25 && a.watch[0].under_shift == -0.5 && a.notice == "Second subtitles 0.5 s sooner"
+    a.note_place()
+    assert a.library.watch(FILM, FILM) is .Some(x) && x.shift == 0.25 && x.shift_under == -0.5
+}

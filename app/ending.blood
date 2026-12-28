@@ -108,20 +108,34 @@ pub fn App.unlearn_ending(mut a: App) {
 /// How far the subtitles can be moved.
 priv const MOST_SHIFT: f64 = 60.0
 
+/// macOS says the subtitles inside an address when their time has come, and cannot say them later. Whoever tries is told so.
+priv fn App.stays_in_time(mut a: App, which: Captions) -> bool {
+    let stays = !WHOLE && a.plays_address() && which is .Inside(_)
+    if stays { a.tell("Only subtitles from a file of their own can be moved.") }
+    stays
+}
+
 /// Moves the subtitles, and says where they are now.
 pub fn App.shift_words(mut a: App, by: f64) {
-    if !a.is_watching() || a.watch[0].captions == .Off { return }
+    if !a.is_watching() || a.watch[0].captions == .Off || a.stays_in_time(a.watch[0].captions) { return }
     let to = ((a.watch[0].shift + by) * 100.0).round() / 100.0
     a.watch[0].shift = std.f64.clamp(to, -MOST_SHIFT, MOST_SHIFT)
-    a.tell(shift_words(a.watch[0].shift))
+    a.tell(shift_words(a.watch[0].shift, "Subtitles"))
     a.change_words_there(true)
 }
 
+/// The same for those under them, which come from another file and can be off by something else.
+pub fn App.shift_under(mut a: App, by: f64) {
+    if !a.is_watching() || a.watch[0].under == .Off || a.stays_in_time(a.watch[0].under) { return }
+    a.watch[0].under_shift = std.f64.clamp(((a.watch[0].under_shift + by) * 100.0).round() / 100.0, -MOST_SHIFT, MOST_SHIFT)
+    a.tell(shift_words(a.watch[0].under_shift, "Second subtitles"))
+}
+
 /// "Subtitles 0.75 s later".
-priv fn shift_words(shift: f64) -> str {
+priv fn shift_words(shift: f64, what: str) -> str {
     let hundredths = (shift.abs() * 100.0).round().to_u64()
-    if hundredths == 0 { return "Subtitles as they were" }
+    if hundredths == 0 { return "$what as they were" }
     let (whole, rest) = (hundredths / 100, hundredths % 100)
     let part = if rest == 0 { "" } else if rest % 10 == 0 { ".${rest / 10}" } else if rest < 10 { ".0$rest" } else { ".$rest" }
-    "Subtitles $whole$part s ${if shift > 0.0 { "later" } else { "sooner" }}"
+    "$what $whole$part s ${if shift > 0.0 { "later" } else { "sooner" }}"
 }

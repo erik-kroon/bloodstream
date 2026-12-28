@@ -290,7 +290,10 @@ priv fn show(relay: bloodstream.relay.Relay, order: bloodstream.relay.Order, log
             let what = if near { "after a skip of 10 s" } else if back { "after a jump back" } else { "after far jump $far" }
             player.seek(at)
             let (picture, playing) = sees(mut player, at, what, log)?
-            if !player.said().is_empty() { log.say("  the subtitles say: ${player.said()}") }
+            let (now, _under) = player.said()
+            if !now.is_empty() { log.say("  the subtitles say: $now") }
+            // Two of them can be read at once, so each says it by itself.
+            for c in p.captions { let words = relay.caption(p.key, c.number, player.time()); if !words.is_empty() { log.say("  the subtitles in ${bloodstream.media.language_name(c.language)} say: $words") } }
             if near { continue }
             // How many people sent, and how fast, to tell a slow swarm from a slow relay.
             if (try relay.engine.torrent(order.hash)) is .Ok(t) { log.say("  ${t.peers.live} people sending, ${t.download_bps / 1000} kB a second, ${(t.progress_pct * 10.0).to_u64() / 10}.${(t.progress_pct * 10.0).to_u64() % 10} % of the film here") }

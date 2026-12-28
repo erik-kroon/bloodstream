@@ -1,0 +1,75 @@
+/// The sounds of the film that plays: which there are, which one it has, and how it gets another. A file has them inside, and so can an address,
+/// as a playlist or an MP4 on the web. A dub can also be a source of its own. Only this file knows which of these it is, and it goes by
+/// what the file, the player and the names say, never by which add-on has it, so a new add-on needs nothing here.
+namespace bloodstream
+
+/// What a sound without a language and a name is remembered as. No film has one that is called so, and then the usual one plays.
+priv const USUAL: str = "usual"
+/// Said of subtitles that a computer wrote down: macOS does that for an address, and Bloodstream itself for a file. See `made.blood`.
+const BY_LISTENING: str = "By listening"
+/// So many languages of other sources are enough. The list of the sources has them all.
+priv const MOST_ELSEWHERE: u64 = 5
+
+/// Whether the player is at the address of a source itself. It reads the tracks there then, and can change them while it plays. Of what the
+/// relay repacks it gets one sound, wherever that comes from.
+pub fn App.plays_address(a: App) -> bool { a.is_watching() && a.watch[0].source is .Some(s) && s.hash.is_empty() && (match a.watch[0].playable { .Some(p) => p.url == s.url, .None => true }) }
+
+/// The player knows which sounds and subtitles are inside the address.
+pub fn App.take_found(mut a: App, found: bloodstream.player.Found) {
+    if !a.plays_address() || !(a.watch[0].stage is .Playing) { return }
+    let .Some(p) = a.watch[0].playable.clone() else { return }
+    let sounds = [bloodstream.relay.Choice { number: t.place, place: t.place, language: bloodstream.media.track_language(t.language, t.name), name: t.name.clone(), kind: if t.described { "Describes the picture" } else { "" } } for t in found.sounds]
+    let captions = [bloodstream.relay.Choice { number: t.place, place: t.place, language: bloodstream.media.track_language(t.language, t.name), name: t.name.clone(), forced: t.forced, pictures: t.pictures, kind: if t.made { BY_LISTENING } else { "" } } for t in found.words]
+    let sound = sound_for_ear(sounds, a.wants_sound(), found.sound)
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds, captions, sound, ..p })
+    a.choose_captions()
+}
+
+/// The sound among `all` in the language `want`, or with that name when it has no language. One for the blind and one with a commentary are
+/// for whoever picks them. Without any it is `usual`, which also goes first among several.
+priv fn sound_for_ear(all: [bloodstream.relay.Choice], want: str, usual: u64) -> u64 {
+    let fits = [c.number for c in all if (bloodstream.media.same_language(c.language, want) || voice_name(c) == want) && c.kind.is_empty() && !std.text.lower(c.name).contains("commentary")]
+    if fits.is_empty() || fits.contains(usual) { usual } else { fits[0] }
+}
+
+/// What a sound is remembered by: its language, or else its name, or else that it is the usual one.
+priv fn voice_name(c: bloodstream.relay.Choice) -> str { if !bloodstream.media.short_language(c.language).is_empty() { c.language.clone() } else if !c.name.is_empty() { c.name.clone() } else { USUAL.clone() } }
+
+/// Somebody chose a sound of the film. The next episode begins with the same.
+pub fn App.pick_sound(mut a: App, n: u64) {
+    if !a.is_watching() { return }
+    let (.Some(source), .Some(p)) = (a.watch[0].source.clone(), a.watch[0].playable.clone()) else { return }
+    if p.sounds.find_index({ c => c.number == n }) is .Some(i) { a.library.keep_sound(a.watch[0].title.clone(), voice_name(p.sounds[i])); a.save_library() }
+    // The relay has to put another one into the film, which begins anew for that. An address has them all.
+    if !a.plays_address() { a.open_with(source, .Some(n)); return }
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { sound: n, ..p })
+    a.watch[0].menu = .Closed
+}
+
+/// The languages that only other sources have the film in, the person's own first. Nothing for a source that has none by its name.
+pub fn App.heard_elsewhere(a: App) -> Vec<str> {
+    if !a.is_watching() || !(a.watch[0].stage is .Playing) || a.watch[0].is_live() { return [] }
+    let w: view Watching = a.watch[0]
+    let all = bloodstream.core.Tongues.none()
+    for s in w.sources { if s.plays_here() && !s.facts.samples && !w.failed.contains(s.key()) { all = all.with(s.facts.tongues) } }
+    let here = match w.source { .Some(s) => s.facts.tongues.codes(), .None => [] }
+    if w.playable is .Some(p) { for c in p.sounds { here.push(c.language.clone()) } }
+    let others = [c.clone() for c in all.codes() if !here.any({ h => bloodstream.media.same_language(h, c) })]
+    let mine = a.settings.speech.clone()
+    let out = [c.clone() for c in others if c == mine]
+    for c in others { if c != mine && out.len() < MOST_ELSEWHERE { out.push(c.clone()) } }
+    out
+}
+
+/// Somebody wants to hear it in `language`, which another source has. When that one does not play, the next one is tried as ever.
+pub fn App.hear_in(mut a: App, language: str) {
+    if !a.is_watching() { return }
+    a.library.keep_sound(a.watch[0].title.clone(), language)
+    a.save_library()
+    let failed = a.watch[0].failed.clone()
+    let all = [s.clone() for s in a.watch[0].sources if s.facts.tongues.codes().contains(language) && s.plays_here() && !s.facts.samples && !failed.contains(s.key())]
+    if all.is_empty() { return }
+    a.wants().rank(mut all)
+    a.watch[0].by_hand = false
+    a.open_source(all[0].clone())
+}

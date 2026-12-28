@@ -1,0 +1,22 @@
+/// The keys that call the quick search.
+namespace bloodstream.core
+
+test "a shortcut is read as macOS writes it" {
+    assert Shortcut {}.words() == "⌥⇧ Space"
+    assert Shortcut { key: "k", command: true, control: true, shift: false }.words() == "⌃⌥⌘K"
+    assert Shortcut { key: "f5", option: false, shift: false }.words() == "F5"
+}
+
+test "keys that would get in the way of other apps are refused, and it says what to press" {
+    let held: fn(str, bool, bool, bool, bool) -> str = { key, command, option, control, shift => Shortcut { key: key.clone(), command, option, control, shift }.trouble() }
+    assert held("k", false, false, false, false) == "Hold ⌘, ⌥ or ⌃ with it." && held("space", false, false, false, true) == "Hold ⌘, ⌥ or ⌃ with it."
+    assert held("f", true, false, false, false) == "Other apps use ⌘F. Hold ⌥, ⇧ or ⌃ too." && held("e", false, true, false, false) == "⌥E types a letter. Hold ⌘ or ⌃ too."
+    for (key, command, option, control, shift) in [("space", false, true, false, true), ("space", false, true, false, false), ("k", true, false, false, true), ("k", false, false, true, false), ("f5", false, false, false, false)] { assert held(key, command, option, control, shift) == "" }
+}
+
+test "settings from before there was a quick search have it off, and it is kept as it was chosen" {
+    let old: Settings = std.json.decode<Settings>("{\"version\":1}")?
+    assert !old.quick.on && old.quick.shortcut == Shortcut {}
+    let s = Settings { quick: Quick { on: true, shortcut: Shortcut { key: "k", command: true }, in_bar: false } }
+    assert std.json.decode<Settings>(std.json.encode(s))?.quick == s.quick
+}

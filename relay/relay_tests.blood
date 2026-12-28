@@ -38,7 +38,7 @@ test "DTS and TrueHD are offered too, and every sound says what sort it is" {
 }
 
 test "languages under all their names" {
-    assert same_language("fre", "fra") && same_language("en-US", "eng") && !same_language("und", "und") && !same_language("eng", "ger")
+    assert bloodstream.media.same_language("fre", "fra") && bloodstream.media.same_language("en-US", "eng") && !bloodstream.media.same_language("und", "und") && !bloodstream.media.same_language("eng", "ger")
 }
 
 test "a secret is all or nothing" { assert same_secret("abcd", "abcd") && !same_secret("abcd", "abce") && !same_secret("abc", "abcd") }

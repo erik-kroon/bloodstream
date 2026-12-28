@@ -107,6 +107,7 @@ priv fn Entry.join(mut e: Entry, move other: Entry) {
     // Whether they are pictures belongs to the language that was chosen.
     if e.captions.is_empty() { e.captions = other.captions.clone(); e.pictures = other.pictures }
     if e.sound.is_empty() { e.sound = other.sound.clone() }
+    if e.under.is_empty() { e.under = other.under.clone() }
     if e.kin.is_empty() { e.kin = other.kin.clone() }
     let at: Map<str, u64> = Map.new()
     for i in 0..e.watches.len() { at.insert(e.watches[i].video.clone(), i) }
@@ -118,17 +119,20 @@ priv fn Entry.join(mut e: Entry, move other: Entry) {
     }
 }
 
+/// Nobody moves subtitles by more than an hour.
+priv fn moved_by(shift: f64) -> f64 { if shift >= -3600.0 && shift <= 3600.0 { shift } else { 0.0 } }
+
 /// What can be believed of an entry of a file, or nothing when it names no title. A number that no film has would stop the pages that count
 /// with it.
 priv fn Entry.checked(move e: Entry, now: i64) -> Option<Entry> {
-    if e.title.id.is_empty() || !is_short([e.title.id.clone(), e.title.name.clone(), e.title.year.clone(), e.title.poster.clone(), e.title.from.clone(), e.captions.clone(), e.sound.clone(), e.kin.clone()]) { return .None }
+    if e.title.id.is_empty() || !is_short([e.title.id.clone(), e.title.name.clone(), e.title.year.clone(), e.title.poster.clone(), e.title.from.clone(), e.captions.clone(), e.sound.clone(), e.under.clone(), e.kin.clone()]) { return .None }
     e.title.rating = std.num.min(e.title.rating, 100)
     e.saved_at = std.num.clamp(e.saved_at, 0, now)
     e.credits = seconds_of(e.credits, 3600.0)
     let watches: Vec<Watch> = []
     for w in move std.mem.take(mut e.watches) {
         if w.video.is_empty() || !is_short([w.video.clone(), w.label.clone(), w.source.clone()]) { continue }
-        watches.push(Watch { position: seconds_of(w.position, 1e6), length: seconds_of(w.length, 1e6), at: std.num.clamp(w.at, 0, now), shift: if w.shift >= -3600.0 && w.shift <= 3600.0 { w.shift } else { 0.0 }, ..w })
+        watches.push(Watch { position: seconds_of(w.position, 1e6), length: seconds_of(w.length, 1e6), at: std.num.clamp(w.at, 0, now), shift: moved_by(w.shift), shift_under: moved_by(w.shift_under), ..w })
     }
     e.watches = watches
     // Of one that was neither saved nor watched nothing is known.

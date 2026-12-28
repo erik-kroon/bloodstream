@@ -1,0 +1,187 @@
+/// The sounds and the subtitles inside an address, as a playlist or an MP4 on the web has them: which there are, which of them play, and what
+/// the subtitles say. macOS reads them, and hands over the words for the app to draw. A film from the relay has only what was picked for it,
+/// so nobody asks for these there.
+namespace bloodstream.player
+
+/// One of them, as the address describes it. Any of it may be missing.
+@derive(Eq, Show)
+pub struct Track {
+    pub language: str = ""
+    pub name: str = ""
+    /// Only for signs, and for what is said in another language.
+    pub forced: bool = false
+    /// A voice says what is to be seen, for whoever cannot see it.
+    pub described: bool = false
+    /// Nobody wrote these: macOS listens to the sound, and writes down what it hears.
+    pub made: bool = false
+    /// Subtitles that are pictures, as on a disc, and not text.
+    pub pictures: bool = false
+    /// Its place among those of its kind, for `Tracks`.
+    pub place: u64 = 0
+}
+
+/// All of them, each kind in the order of the address, and the place of the sound that plays when nobody picks one.
+@derive(Eq, Show)
+pub struct Found { pub sounds: Vec<Track> = [], pub words: Vec<Track> = [], pub sound: u64 = 0 }
+
+/// What macOS calls the two kinds.
+priv const HEARD: str = "AVMediaCharacteristicAudible"
+priv const READ: str = "AVMediaCharacteristicLegible"
+priv const FORCED: str = "public.subtitles.forced-only"
+priv const DESCRIBED: str = "public.accessibility.describes-video"
+priv const MADE_UP: str = "public.machine-generated"
+
+/// Nobody reads more than this at once, in bytes. An address can say what it likes.
+priv const LONGEST: u64 = 4096
+
+/// What is inside, once, when macOS knows it.
+fn MacPlayer.found(mut p: MacPlayer) -> Option<Found> needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    if !learns(p.item, "availableMediaCharacteristicsWithMediaSelectionOptions", mut p.tracks_known) || p.tracks_told { return .None }
+    p.tracks_told = true
+    let asset = Av.asset(p.item)
+    let (sounds, words) = (Av.choices(asset, mackit.base.pooled(HEARD)), Av.choices(asset, mackit.base.pooled(READ)))
+    let sound: u64 = 0
+    if sounds is .Some(all) && Av.usual(all) is .Some(usual) { let options = Av.options(all); for i in 0..options.count() { if options.at(i) == usual { sound = i } } }
+    .Some(Found { sounds: described(sounds), words: described(words), sound })
+}
+
+priv fn described(choices: Option<mackit.base.Ref>) -> Vec<Track> needs { Native } {
+    let .Some(group) = choices else { return [] }
+    let (all, out): (mackit.base.Ref, Vec<Track>) = (Av.options(group), [])
+    for i in 0..all.count() {
+        let o = all.at(i)
+        out.push(Track { language: mackit.base.text_of(Av.language(o)) ?? "", name: own_name(o), forced: Av.is_like(o, mackit.base.pooled(FORCED)) != 0, described: Av.is_like(o, mackit.base.pooled(DESCRIBED)) != 0, made: Av.is_like(o, mackit.base.pooled(MADE_UP)) != 0, place: i })
+    }
+    without_shadows(out)
+}
+
+/// Beside the subtitles of an MP4 macOS puts others with only what is forced in them, whether there is any or not. Those say nothing of
+/// their own, and nobody has to see them. A playlist gives each its own name.
+fn without_shadows(all: [Track]) -> Vec<Track> { [all[i].clone() for i in 0..all.len() if !(i > 0 && all[i].forced && !all[i - 1].forced && all[i].language == all[i - 1].language && all[i].name == all[i - 1].name)] }
+
+/// What the address calls it: “Original”, “English (SDH)”. macOS would only name the language, in that of this Mac.
+priv fn own_name(option: mackit.base.Ref) -> str needs { Native } {
+    let notes = Av.notes(option)
+    for i in 0..notes.count() { if (mackit.base.text_of(Av.note_key(notes.at(i))) ?? "") == "title" { return mackit.base.text_of(Av.note_text(notes.at(i))) ?? "" } }
+    ""
+}
+
+/// Has these tracks play, once it is known which there are. The film goes on meanwhile.
+fn MacPlayer.take(mut p: MacPlayer, tracks: Tracks) needs { Native } {
+    // macOS reads one at a time, and the app asks for no more: of two, the other is in a file of its own.
+    let wanted = Tracks { sound: tracks.sound, words: tracks.words, under: if tracks.words is .None { tracks.under } else { .None } }
+    if p.tracks_known != .Told || p.tracks == .Some(wanted) { return }
+    p.tracks = .Some(wanted)
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    if wanted.sound is .Some(n) { p.choose(HEARD, .Some(n)) }
+    let words = if wanted.words is .Some(_) { wanted.words } else { wanted.under }
+    if words is .Some(_) { p.listen_for_words() }
+    p.forget_words()
+    p.choose(READ, .None)
+    p.words_due = if words is .Some(n) { .Some((n, std.perf.now_ns() + OFF_NS)) } else { .None }
+}
+
+/// Of an MP4 macOS says nothing until the next line when others come on in the place of some. After a moment without any, it says at once
+/// what is there now. 0.2 s was enough each time on macOS 27.
+priv const OFF_NS: u64 = 200_000_000
+
+fn MacPlayer.read_due(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
+    let .Some((n, due)) = p.words_due else { return }
+    if std.perf.now_ns() < due { return }
+    p.words_due = .None
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    p.choose(READ, .Some(n))
+}
+
+priv fn MacPlayer.choose(p: MacPlayer, kind: str, which: Option<u64>) needs { Av, mackit.base.Cf } {
+    let .Some(group) = Av.choices(Av.asset(p.item), mackit.base.pooled(kind)) else { return }
+    let all = Av.options(group)
+    let option: Option<mackit.base.Ref> = match which { .Some(n) => if n < all.count() { .Some(all.at(n)) } else { return }, .None => .None }
+    Av.choose(p.item, option, group)
+}
+
+// ---- the words
+
+/// An object that macOS tells the words to, and what tells it. The words lie in its memory: how many bytes, and then the bytes.
+@derive(Copy)
+struct Ear { priv ear: mackit.base.Ref, priv output: mackit.base.Ref }
+
+priv const SAYS: std.ffi.CStr = c"legibleOutput:didOutputAttributedStrings:nativeSampleBuffers:forItemTime:"
+priv const FLUSHED: std.ffi.CStr = c"outputSequenceWasFlushed:"
+
+/// From now on macOS says here what the subtitles say, and draws none of it by itself.
+priv fn MacPlayer.listen_for_words(mut p: MacPlayer) needs { Native } {
+    if p.ear is .Some(_) { return }
+    let ear = mackit.base.class(c"BloodstreamPlayerWords", mackit.base.Runtime.c_object()) { made =>
+        made.answer(SAYS, c"v@:@@@{?=qiIq}", Av.words_work())
+        made.answer(FLUSHED, c"v@:@", Av.jumped_work())
+    }.object(8 + LONGEST)
+    let output = mackit.base.Cf.init(mackit.base.Cf.alloc(Av.c_words()))
+    Av.hide_words(output, 1)
+    Av.tell_on(output, .Some(ear), .Some(Av.queue(Av.main_queue(Av.c_queue()))))
+    Av.add_output(p.item, output)
+    p.ear = .Some(Ear { ear, output })
+}
+
+/// What the subtitles say, and the second ones. Only one of the two is ever from here.
+fn MacPlayer.said(p: MacPlayer) -> (str, str) needs { Native } { if p.tracks is .Some(t) && t.words is .None && t.under is .Some(_) { ("", p.words_now()) } else { (p.words_now(), "") } }
+
+priv fn MacPlayer.words_now(p: MacPlayer) -> str needs { Native } {
+    let .Some(e) = p.ear else { return "" }
+    let memory = mackit.base.Runtime.memory(e.ear)
+    let n = std.num.min(memory.number(), LONGEST)
+    if n == 0 { "" } else { std.text.from_utf8_lossy(memory.offset(8).bytes(n)).trim().clone() }
+}
+
+priv fn MacPlayer.forget_words(p: MacPlayer) needs { Native } { if p.ear is .Some(e) { mackit.base.Runtime.memory(e.ear).set_number(0) } }
+
+/// The film begins anew as `item`, and what was picked holds there too.
+fn MacPlayer.carry_tracks(mut p: MacPlayer, item: mackit.base.Ref) needs { Native } {
+    if p.ear is .Some(e) { Av.remove_output(p.item, e.output); Av.add_output(item, e.output) }
+    p.forget_words()
+    p.tracks = .None
+    p.words_due = .None
+}
+
+fn MacPlayer.stop_words(mut p: MacPlayer) needs { Native } {
+    let .Some(e) = p.ear else { return }
+    Av.tell_on(e.output, .None, .None)
+    Av.remove_output(p.item, e.output)
+    for o in [e.output, e.ear] { mackit.base.Cf.release(o) }
+    p.ear = .None
+}
+
+/// macOS has other words, or none. What it hands over besides, nobody needs here.
+@target(os: "macos")
+@c_fn("bloodstream_player_words")
+pub fn on_words(me: Option<mackit.base.Ref>, _selector: Option<mackit.base.Ref>, _output: Option<mackit.base.Ref>, lines: Option<mackit.base.Ref>) {
+    let .Some(ear) = me else { return }
+    provide { Av, mackit.base.Cf, mackit.base.Runtime } {
+        let said: str = ""
+        if lines is .Some(all) {
+            for i in 0..all.count() {
+                let line = (mackit.base.text_of(Av.plain(all.at(i))) ?? "").trim().clone()
+                if line.is_empty() { continue }
+                if !said.is_empty() { said.push("\n") }
+                said.push(line)
+            }
+        }
+        let bytes = std.bytes.of_str(said)
+        let n = std.num.min(bytes.len(), LONGEST)
+        let memory = mackit.base.Runtime.memory(ear)
+        if n > 0 { let _ = mackit.base.Cf.put(memory.offset(8), bytes[..n]) }
+        memory.set_number(n)
+    }
+}
+
+/// After a jump, what was said before it is over.
+@target(os: "macos")
+@c_fn("bloodstream_player_jumped")
+pub fn on_jumped(me: Option<mackit.base.Ref>, _selector: Option<mackit.base.Ref>, _output: Option<mackit.base.Ref>) {
+    let .Some(ear) = me else { return }
+    provide { mackit.base.Cf, mackit.base.Runtime } { mackit.base.Runtime.memory(ear).set_number(0) }
+}

@@ -1,6 +1,17 @@
 /// The places a title can be watched from, and which one Play takes.
 namespace bloodstream.core
 
+/// Subtitles in a file of their own, by where that is. An add-on has them for a film, or a source brings them along.
+@derive(Eq)
+pub struct Caption {
+    /// As whoever has them writes it: a code, or a name.
+    pub language: str
+    pub url: str
+    pub name: str = ""
+    /// They came with the source that plays, so they fit it.
+    pub own: bool = false
+}
+
 /// One release of a film or an episode that an add-on knows of.
 @derive(Eq)
 pub struct Source {
@@ -21,6 +32,8 @@ pub struct Source {
     pub facts: Facts = Facts {}
     /// What has to be said to the address besides, as the add-on or the list that named it asks: names and values. See `Source.say`.
     pub headers: Vec<(str, str)> = []
+    /// The subtitles that whoever named it has for it.
+    pub captions: Vec<Caption> = []
     /// It may come over a connection that is not encrypted, since the person has it in a channel list of their own.
     pub plain: bool = false
 }

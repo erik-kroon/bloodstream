@@ -3,7 +3,7 @@ namespace bloodstream
 
 /// Where a list shows. Which of the rows there it belongs to, the list itself and what was asked of it say.
 @derive(Copy, Eq, Show)
-pub enum Spot { Home, Films, Shows, Live, Found }
+pub enum Spot { Home, Films, Shows, Live, Found, Quick }
 
 @derive(Eq)
 pub enum Job {
@@ -53,6 +53,10 @@ pub enum Job {
     BringCopy { path: str, now: str }
     /// Where the intros and the credits of a show are: see `skipping.blood`.
     Marks(str)
+    /// The small poster of a line of the quick search.
+    Small { url: str }
+    /// More of what the quick search looks in, `steps` things of it at most: see `catalog.blood`.
+    Catalog { all: Vec<bloodstream.sources.Shown>, shows: Vec<bloodstream.core.Title>, steps: u64 }
     /// Has the engine let the party of torrent `hash` talk over it, or not any more, and meet those at `meet`.
     TogetherOpen { hash: str, on: bool, meet: Vec<str> }
     TogetherSay { hash: str, says: str }
@@ -94,7 +98,7 @@ pub enum Done {
     Detail { id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble> }
     /// From the add-on at `base`.
     Streams { base: str, video: str, sources: Vec<bloodstream.core.Source> }
-    Captions { video: str, all: Vec<bloodstream.sources.Caption> }
+    Captions { video: str, all: Vec<bloodstream.core.Caption> }
     CaptionFile { url: str, try_number: u64, lines: Vec<bloodstream.media.Line> }
     Picture { url: str, pixels: Option<Pixels> }
     Opened { try_number: u64, file: u32, film: Result<bloodstream.relay.Playable, bloodstream.relay.Trouble> }
@@ -114,6 +118,9 @@ pub enum Done {
     CopySaved { path: str, worked: bool }
     Copy(Result<bloodstream.core.Carried, BringTrouble>)
     Marks { show: str, marks: Option<Vec<bloodstream.core.Mark>> }
+    /// All of it that is here by now, and whether there is more to ask for.
+    Catalog { finder: bloodstream.core.Finder, rest: Rest }
+    Small { url: str, pixels: Option<Pixels> }
     Tunnels(TunnelNews)
     Renewal(RenewalDone)
     Line(LineNews)
@@ -126,11 +133,12 @@ pub enum Done {
 /// Which workers a job is for. A slow swarm holds up no poster, and a poster no press of Play. `Remote` is what somebody tells the
 /// television, which never waits behind a question about how it is: a television that does not answer takes seconds for each.
 @derive(Copy, Eq, Show)
-pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk, Listen }
+pub enum Lane { Web, Pictures, Small, Engine, Status, Remote, Disk, Listen }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } | .Stock { .. } => .Pictures
+        .Small { .. } => .Small
         .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
         // Not among the posters and lists, which all wait for a network that is away. What the add-on is asked goes there, for the same reason.
         .Line(.Ask { .. }) | .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } | .Tunnels => .Status

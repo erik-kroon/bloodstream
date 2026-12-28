@@ -163,21 +163,29 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             let w = a.watch[0]
             if w.time > to + 1.0 && w.time < to + 60.0 && !w.stalled && pictures >= 24 { .Happened("it plays at ${w.time.to_u64()} s, ${pictures} new pictures.") } else { .Waiting }
         }
-        // Of the window with the pages, or of the small one.
-        "shot" | "shot-float" => {
+        // The key of the quick search, as macOS tells of it, and how long it took until the bar could be typed in.
+        "call" => {
+            if first {
+                a.settings.quick.on = true
+                let _ = r.with_window(Win.Main) { mut w => let _ = w.post_event(ui.engine.EV_HOTKEY, 0, CALL.to_i32(), 0) }
+            }
+            if !a.bar.open || !r.is_open(Win.Quick) || a.bar.fresh { .Waiting } else { .Happened("the bar could be typed in ${a.bar.ready_after / 1000} µs after the key, with ${a.bar.answers.len()} lines and ${a.bar.catalog.cards.len()} titles to look in.") }
+        }
+        // Of the window with the pages, of the small one, or of the quick search.
+        "shot" | "shot-float" | "shot-quick" => {
             let path = if rest.starts_with("/") { rest.clone() } else { std.path.join(s.folder, rest) }
             let saved = false
-            let _ = r.with_window(if word == "shot" { Win.Main } else { .Float }) { mut w => saved = w.screenshot(path) }
+            let _ = r.with_window(match word { "shot" => Win.Main, "shot-float" => .Float, _ => .Quick }) { mut w => saved = w.screenshot(path) }
             if saved { .Happened(path) } else { .Failed("the picture could not be taken. The graphics card may be out of reach.") }
         }
         "keys" | "type" => {
             // As if somebody pressed them, all the way through the window.
             if first {
-                let _ = r.with_window(Win.Main) { mut w =>
+                let _ = r.with_window(if a.bar.open { Win.Quick } else { .Main }) { mut w =>
                     if word == "type" { for b in std.bytes.of_str(rest) { let _ = w.post_event(ui.engine.EV_TEXT, 0, 0, b.to_i32()) } } else { for k in rest.split("+") { let (code, mods) = key_named(k); let _ = w.post_event(ui.engine.EV_KEY, mods, code, 0) } }
                 }
             }
-            if waited < 400_000_000 || !a.steps.is_empty() { .Waiting } else { .Happened("${a.main_word()}: ${a.picked_words()}") }
+            if waited < 400_000_000 || !a.steps.is_empty() { .Waiting } else { .Happened(if a.bar.open { a.bar_said() } else { "${a.main_word()}: ${a.picked_words()}" }) }
         }
         // Subtitles that Bloodstream makes by listening, in the language that is spoken or in English.
         "captions" => {
@@ -229,7 +237,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|off|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON vpn:NAME captions:made|english pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|off|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE shot-quick:FILE call use:ADDON vpn:NAME captions:made|english pages:closed|back close.")
     }
 }
 
@@ -242,6 +250,9 @@ priv fn key_named(name: str) -> (i32, u32) {
     (code, 0)
 }
 
+/// What the bar shows, line after line.
+priv fn App.bar_said(a: App) -> str { std.text.join(["${if i == a.bar.pick { "> " } else { "" }}${a.bar.answers[i].name()} (${a.bar.answers[i].words(a.today)})" for i in 0..std.num.min(a.bar.answers.len(), 5)], " | ") }
+
 /// Every title that the search found, list after list.
 priv fn rehearse_found(a: App) -> Vec<bloodstream.core.Title> {
     let out: Vec<bloodstream.core.Title> = []
@@ -251,6 +262,14 @@ priv fn rehearse_found(a: App) -> Vec<bloodstream.core.Title> {
 
 priv fn rehearse_until(a: App, what: str) -> Outcome {
     match what {
+        // Every poster of the lines that show, or that there is none.
+        "art" => if a.bar.settled_after > 0 {
+            let there: u64 = 0
+            for u in a.bar_posters() { if a.bar.pictures.image(u) is .Some(_) { there += 1 } }
+            .Happened("$there of ${a.bar_posters().len()} posters, ${a.bar.settled_after / 1_000_000} ms after the last letter.")
+        } else { .Waiting }
+        // The whole catalog of the quick search is here.
+        "catalog" => if a.bar.has_read && !a.bar.reading && a.bar.read_at > a.now + PAUSE_NS { .Happened("${a.bar.catalog.cards.len()} titles.") } else { .Waiting }
         "home" => if a.rows.any({ r => !r.titles.is_empty() }) { .Happened("${a.rows.len()} rows. ${describe_watch(a)}") } else { .Waiting }
         "playing" => {
             if a.is_watching() && a.watch[0].stage is .Failed(why) { return .Failed(why.clone()) }

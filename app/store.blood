@@ -37,6 +37,9 @@ pub fn Places.airings(p: Places) -> str { std.path.join(p.caches, "shows.json") 
 /// The list of where intros and credits are.
 pub fn Places.marks(p: Places) -> str { std.path.join(p.caches, "intros.csv.gz") }
 
+/// What the quick search looks in.
+pub fn Places.catalog(p: Places) -> str { std.path.join(p.caches, "catalog.json") }
+
 /// Held while Bloodstream is open, so that a second one leaves the first alone.
 pub fn Places.lock(p: Places) -> str { std.path.join(p.support, "open.lock") }
 

@@ -1,0 +1,210 @@
+/// What the quick search looks in: the lists of the add-ons that are on, whoever makes them, gathered on this computer a few pages at a time.
+/// So an answer needs no network, and there is one to show before any add-on is asked. Nothing here knows an add-on by its name.
+namespace bloodstream
+
+/// One list of an add-on, as far as it is here. `cards` are from the last time that it came whole, and `fresh` come in now.
+@derive(Eq, std.Json)
+pub struct Listing {
+    pub list: str
+    /// When it was begun with, on the clock of the wall.
+    pub begun: i64 = 0
+    pub cards: Vec<bloodstream.core.Card> = []
+    pub fresh: Vec<bloodstream.core.Card> = []
+    pub whole: bool = false
+    /// So many of its shows were asked for all of their episodes, since a list has only a few of each.
+    pub looked: u64 = 0
+    /// So many of them in a row had none, the first of those, and whether they were asked for a second time.
+    pub misses: u32 = 0
+    pub missed: u64 = 0
+    pub again: bool = false
+}
+
+/// All of them, and the shows of the library, which are here with all of their episodes whatever list they are in.
+@derive(Eq, std.Json)
+pub struct Catalog { pub version: u32 = 1, pub lists: Vec<Listing> = [], pub own: Listing = Listing { list: "own" } }
+
+/// What to ask for next: list `list` from its title `skip` on, all episodes of its show at `card`, or those of a show of the library.
+@derive(Copy, Eq, Show)
+pub enum Need { Page { list: u64, skip: u64 }, Episodes { list: u64, card: u64 }, Own(u64) }
+
+/// After so many seconds a list is gathered anew. What was here stays until all of it has come.
+priv const FRESH_FOR: i64 = 604_800
+/// The first list of an add-on for a kind of title is mostly the one that has everything, what most people want first, so it is read far
+/// down. Of the others only the beginning, where what is new or picked by hand is.
+priv const FAR_FILMS: u64 = 2000
+priv const FAR_SHOWS: u64 = 800
+priv const FAR_LIVE: u64 = 2000
+priv const A_LITTLE: u64 = 100
+/// The episodes of so many shows of such a list are asked for.
+priv const LOOKED: u64 = 60
+/// No page is longer than so many bytes.
+priv const MOST_PAGE: u64 = 12 * 1024 * 1024
+
+priv fn list_key(l: bloodstream.sources.Shown) -> str { "${l.base} ${l.kind.word()} ${l.id}" }
+
+/// How far down list `i` is read.
+priv fn how_far(all: [bloodstream.sources.Shown], i: u64) -> u64 {
+    let first = !all[..i].any({ l => l.base == all[i].base && l.kind == all[i].kind })
+    if !first { A_LITTLE } else if all[i].kind is .Movie { FAR_FILMS } else if all[i].kind is .Series { FAR_SHOWS } else { FAR_LIVE }
+}
+
+/// Leaves out the lists that are there no more, and brings all in the order of `all`, the new ones too. What is a week old begins anew.
+pub fn Catalog.fit(mut c: Catalog, all: [bloodstream.sources.Shown], wall: i64) {
+    let old = std.mem.take(mut c.lists)
+    for l in all {
+        let key = list_key(l)
+        let one = match old.find_index({ x => x.list == key }) { .Some(i) => old[i].clone(), .None => Listing { list: key, begun: wall } }
+        // A clock that was set back makes it no younger.
+        if one.whole && (wall - one.begun > FRESH_FOR || wall < one.begun) { one.begun = wall; one.whole = false; one.fresh = []; one.looked = 0 }
+        c.lists.push(one)
+    }
+    if wall - c.own.begun > FRESH_FOR || wall < c.own.begun { c.own = Listing { list: "own", begun: wall, fresh: c.own.cards.clone() } }
+}
+
+/// What to ask for next, or nothing once all is here. The list that has least comes first, so that there is a little of everything soon.
+pub fn Catalog.next(c: Catalog, all: [bloodstream.sources.Shown], shows: [bloodstream.core.Title]) -> Option<Need> {
+    let least: Option<u64> = .None
+    for i in 0..c.lists.len() { if !c.lists[i].whole && match least { .Some(k) => c.lists[i].fresh.len() < c.lists[k].fresh.len(), .None => true } { least = .Some(i) } }
+    if least is .Some(i) && c.lists[i].fresh.is_empty() { return .Some(.Page { list: i, skip: 0 }) }
+    for i in 0..shows.len() { if !c.own.cards.any({ x => x.title.id == shows[i].id }) { return .Some(.Own(i)) } }
+    if least is .Some(i) { return .Some(.Page { list: i, skip: c.lists[i].fresh.len() }) }
+    for i in 0..c.lists.len() {
+        if !(all[i].kind is .Series) || how_far(all, i) == A_LITTLE { continue }
+        for k in c.lists[i].looked..std.num.min(c.lists[i].cards.len(), LOOKED) { if c.lists[i].cards[k].episodes.is_empty() { return .Some(.Episodes { list: i, card: k }) } }
+    }
+    .None
+}
+
+/// A page of list `i` came. One with nothing new on it is its end, and so is one that was refused.
+pub fn Catalog.take_page(mut c: Catalog, i: u64, page: [bloodstream.core.Card], far: u64) {
+    let known: Set<str> = Set.new()
+    for x in c.lists[i].fresh { let _ = known.insert(x.title.id.clone()) }
+    let before = c.lists[i].fresh.len()
+    for x in page { if known.insert(x.title.id.clone()) { c.lists[i].fresh.push(x.clone()) } }
+    if c.lists[i].fresh.len() > before && c.lists[i].fresh.len() < far { return }
+    c.lists[i].whole = true
+    // An add-on that says nothing today said something last week.
+    if !c.lists[i].fresh.is_empty() { c.lists[i].cards = std.mem.take(mut c.lists[i].fresh) }
+}
+
+/// The show at `card` was asked for its episodes. Many add-ons have nothing to say when they are asked too much, and do not say that this is
+/// why. So after a few shows with nothing it says true: leave it alone for a while, and then ask for those once more.
+pub fn Catalog.take_show(mut c: Catalog, i: u64, card: u64, found: Option<bloodstream.core.Card>) -> bool {
+    c.lists[i].looked = card + 1
+    if found is .Some(x) && !x.episodes.is_empty() { c.lists[i].cards[card] = x.clone(); c.lists[i].misses = 0; c.lists[i].again = false; return false }
+    if c.lists[i].misses == 0 { c.lists[i].missed = card }
+    c.lists[i].misses += 1
+    if c.lists[i].misses < SILENT_SHOWS { return false }
+    c.lists[i].misses = 0
+    if !c.lists[i].again { c.lists[i].looked = c.lists[i].missed }
+    c.lists[i].again = !c.lists[i].again
+    true
+}
+
+/// Everything that is here, ready to be looked through. The first of each list come before the second ones, since that is how much people
+/// want them.
+pub fn Catalog.finder(c: Catalog) -> bloodstream.core.Finder {
+    let all: Vec<bloodstream.core.Card> = []
+    let most = c.own.cards.len()
+    for l in c.lists { most = std.num.max(most, std.num.max(l.cards.len(), l.fresh.len())) }
+    for n in 0..most {
+        for l in c.lists { if n < l.cards.len() { all.push(l.cards[n].clone()) } else if n < l.fresh.len() { all.push(l.fresh[n].clone()) } }
+        if n < c.own.cards.len() { all.push(c.own.cards[n].clone()) }
+    }
+    bloodstream.core.Finder.new(move all)
+}
+
+/// Asks for up to `steps` things that are missing, one after the other, keeps what came, and hands over all that is here by now. With no
+/// steps it only reads what was kept. `keep` says whether anybody still wants it.
+priv fn catalog_job(tools: Tools, hands: Hands, all: [bloodstream.sources.Shown], shows: [bloodstream.core.Title], steps: u64) -> Done needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } {
+    let wall = std.time.wall_ns() / 1_000_000_000
+    let c = load_json(tools.places.catalog(), Catalog {}, wall).0
+    c.fit(all, wall)
+    let (done, rest): (u64, Rest) = (0, .Short)
+    while done < steps && !hands.is_stopping() && rest is .Short {
+        let .Some(need) = c.next(all, shows) else { break }
+        done += 1
+        match need {
+            .Page { list, skip } => match (try fetch_cards(tools.shelf, all[list], skip.to_u32())) {
+                .Ok(page) => c.take_page(list, page, how_far(all, list))
+                .Err(why) => if is_busy(why) { rest = .Long } else { c.take_page(list, [], 0) }
+            }
+            .Episodes { list, card } => {
+                let t = c.lists[list].cards[card].title.clone()
+                let found: Option<bloodstream.core.Card> = .None
+                rest = .Slow
+                match (try fetch_whole(all[list].base, t)) { .Ok(d) => found = .Some(d.card()), .Err(why) => if is_busy(why) { rest = .Long } }
+                if rest is .Slow && c.take_show(list, card, found) { rest = .Long }
+            }
+            // One that has no page of its own is there by its name.
+            .Own(i) => {
+                rest = .Slow
+                match (try fetch_whole(shows[i].from, shows[i])) { .Ok(d) => c.own.cards.push(d.card()), .Err(why) => if is_busy(why) { rest = .Long } else { c.own.cards.push(bloodstream.core.Card { title: shows[i].clone() }) } }
+            }
+        }
+    }
+    if done > 0 { let _ = save_whole(tools.places.catalog(), std.json.encode(c)) }
+    .Catalog { finder: c.finder(), rest: if c.next(all, shows) is .None { .Done } else { rest } }
+}
+
+/// Whether a server may answer later.
+priv fn is_busy(why: bloodstream.sources.Trouble) -> bool { match why { .Offline | .Late => true, .Refused(n) => n == 429 || n >= 500, .Strange => false } }
+
+/// They are not kept as they came, unlike the lists that the pages show: what is needed of them is in the catalog.
+priv fn fetch_cards(s: bloodstream.sources.Shelf, list: bloodstream.sources.Shown, skip: u32) -> Vec<bloodstream.core.Card> needs { bloodstream.sources.Web, std.sys.Fs, std.sys.Clock } fails { bloodstream.sources.Trouble } {
+    let asked = bloodstream.sources.Asked { skip }
+    if bloodstream.core.Addon.is_list(list.base) { return [bloodstream.core.Card { title: t.clone() } for t in list_titles(s, list.base, asked)?] }
+    let page = bloodstream.sources.read_cards(bloodstream.sources.Web.get(bloodstream.sources.list_url(list, asked), MOST_PAGE)?)?
+    if list.kind.is_live() { for c in mut page { c.title.from = list.base.clone() } }
+    page
+}
+
+priv fn fetch_whole(base: str, t: bloodstream.core.Title) -> bloodstream.core.Detail needs { bloodstream.sources.Web } fails { bloodstream.sources.Trouble } {
+    bloodstream.sources.read_detail(bloodstream.sources.Web.get(bloodstream.sources.detail_url(base, t.kind, t.id), MOST_PAGE)?)?
+}
+
+// ---- when
+
+/// So many pages are asked for in a row, and so long nothing is after that: nobody waits for it, and a film may want the line.
+priv const STEPS: u64 = 2
+priv const PAUSE_NS: u64 = 2_000_000_000
+/// So long after each show that was asked for its episodes. An add-on can have a small server behind it that says no to more, and then it
+/// says no to the film that somebody wants to see as well.
+priv const SLOW_NS: u64 = 6_000_000_000
+/// So long nobody asks an add-on that has enough, and twice as long each time after that.
+priv const LONG_NS: u64 = 300_000_000_000
+/// So long after all was here it is looked at again.
+priv const NEXT_LOOK_NS: u64 = 3_600_000_000_000
+/// Shows with nothing to say in a row, before that is taken for a no.
+priv const SILENT_SHOWS: u32 = 3
+
+/// How long to leave the add-ons alone now.
+@derive(Copy, Eq, Show)
+pub enum Rest { Short, Slow, Long, Done }
+
+/// Whether there is a quick search: on this computer, and because somebody wants it.
+pub fn App.has_quick(a: App) -> bool { a.can.quick && a.settings.quick.on }
+
+/// Has more of the catalog fetched when it is time, and never while a film plays.
+pub fn App.tend_catalog(mut a: App) {
+    if !a.has_quick() || a.bar.reading || a.now < a.bar.read_at || a.manifests.is_empty() || a.is_watching() { return }
+    let all: Vec<bloodstream.sources.Shown> = []
+    for kind in [bloodstream.core.Kind.Movie, .Series, .Tv, .Events, .Sports] { all.append_move(a.lists(kind)) }
+    let shows = [bloodstream.core.Title { from: a.home_of(e.title), ..e.title.clone() } for e in a.library.entries if e.title.kind is .Series]
+    a.bar.reading = true
+    // The first time what is here already is enough, and it is there at once.
+    a.jobs.push(.Catalog { all, shows, steps: if a.bar.has_read { STEPS } else { 0 } })
+}
+
+/// When that is due, for the loop.
+pub fn App.catalog_wakes(a: App) -> Option<u64> { if a.has_quick() && !a.bar.reading && !a.is_watching() && !a.manifests.is_empty() { .Some(std.num.max(a.bar.read_at, a.now + 1)) } else { .None } }
+
+pub fn App.take_catalog(mut a: App, move finder: bloodstream.core.Finder, rest: Rest) {
+    a.bar.reading = false
+    a.bar.has_read = true
+    a.bar.rests = if rest is .Long { std.num.min(a.bar.rests + 1, 5) } else { 0 }
+    a.bar.read_at = a.now + (match rest { .Short => PAUSE_NS, .Slow => SLOW_NS, .Long => LONG_NS << (a.bar.rests - 1), .Done => NEXT_LOOK_NS })
+    if !a.has_quick() { return }
+    a.bar.catalog = finder
+    a.look_quickly()
+}

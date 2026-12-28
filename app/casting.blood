@@ -63,7 +63,7 @@ priv fn App.words_there(a: App) -> Option<bloodstream.relay.Caption> {
 }
 
 /// The sound that plays here, by its number in the file. Nothing for a film of which nobody knows.
-priv fn App.sound_there(a: App) -> Option<u64> { match a.watch[0].playable { .Some(p) => if p.sounds.any({ c => c.number == p.sound }) { .Some(p.sound) } else { .None }, .None => .None } }
+priv fn App.sound_there(a: App) -> Option<u64> { match a.watch[0].playable { .Some(p) => if !a.plays_address() && p.sounds.any({ c => c.number == p.sound }) { .Some(p.sound) } else { .None }, .None => .None } }
 
 /// Whether the subtitles that are on are still on their way here.
 pub fn App.awaits_words(a: App) -> bool { a.captions_along() is .Outside(_) && a.lines_along().is_empty() }

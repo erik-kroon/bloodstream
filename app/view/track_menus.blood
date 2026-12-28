@@ -1,0 +1,186 @@
+/// The menu of subtitles and sound, over a film and in its small window: the same rows wherever they come from, a file, an address, a source
+/// that brings them along, or an add-on. See `reading.blood` and `voices.blood`.
+namespace bloodstream
+
+/// Where the rows of subtitles from files of their own begin in the menu's list, and those that Bloodstream makes.
+pub const OUTSIDE: u64 = 1000
+pub const MADE: u64 = 2000
+
+priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
+    v.col("subtitles", ui.Box { w: .Fixed { pt: MENU_W }, gap: 1.0 }) { mut v =>
+        menu_heading(mut v, "heading", "Subtitles")
+        // The rows under the list take their room from it, so that large letters above the menu still have theirs.
+        let (sizes, two) = (has_letters(a, w), a.can_read_two())
+        v.scroll("list", ui.Box { max_h: std.num.max(list_height(a) - (if sizes { LETTERS_H } else { 0.0 }) - (if two { ROW_H + 13.0 } else { 0.0 }), 3.0 * ROW_H + 2.0), gap: 1.0 }) { mut v => subtitle_rows(a, w, (a.cinema(), MENU_W), mut v) }
+        if two { under_row(w, (a.cinema(), MENU_W), mut v) }
+        if sizes { letters_row(a, mut v) }
+    }
+    if has_sounds(a, w) {
+        v.col("sounds", ui.Box { w: .Fixed { pt: MENU_W - 30.0 }, gap: 1.0 }) { mut v =>
+            menu_heading(mut v, "heading", "Sound")
+            v.scroll("list", ui.Box { max_h: list_height(a), gap: 1.0 }) { mut v => sound_rows(a, w, (a.cinema(), MENU_W - 30.0), mut v) }
+        }
+    }
+}
+
+/// `how` is the ink, and how wide the rows are.
+priv fn subtitle_rows(a: App, w: Watching, how: (Ink, f32), mut v: ui.View<Msg>) {
+    let inside: Vec<bloodstream.relay.Choice> = match w.playable { .Some(p) => p.captions.clone(), .None => [] }
+    // On a television those that went along are on, and pictures cannot be chosen.
+    let there = a.is_casting()
+    let on = a.captions_on()
+    track_row(mut v, 0, ("Off", ""), on == .Off, how, .PickCaptions(.Off))
+    let all = [choice_words(c) for c in inside]
+    for i in 0..w.offered.len() { all.push(offered_words(w, i)) }
+    let words = told_apart(all)
+    let heard: fn(bloodstream.relay.Choice) -> bool = { c => c.kind == BY_LISTENING }
+    for i in 0..inside.len() { if !heard(inside[i]) && (!there || !inside[i].pictures) { track_row(mut v, 1 + i, words[i], on == .Inside(inside[i].number), how, .PickCaptions(.Inside(inside[i].number))) } }
+    // Those that came with the source belong to the film as those inside it do. What macOS only heard goes after them.
+    let own = w.offered.find_index({ o => !o.own }) ?? w.offered.len()
+    for i in 0..own { track_row(mut v, OUTSIDE + i, words[inside.len() + i], on == .Outside(i), how, .PickCaptions(.Outside(i))) }
+    for i in 0..inside.len() { if heard(inside[i]) { track_row(mut v, 1 + i, words[i], on == .Inside(inside[i].number), how, .PickCaptions(.Inside(inside[i].number))) } }
+    if own < w.offered.len() { menu_heading(mut v, "outside", "From add-ons") }
+    for i in own..w.offered.len() { track_row(mut v, OUTSIDE + i, words[inside.len() + i], on == .Outside(i), how, .PickCaptions(.Outside(i))) }
+    if a.can_make_captions() {
+        menu_heading(mut v, "made", if inside.is_empty() && w.offered.is_empty() { "None in this film" } else { "None in your language" })
+        track_row(mut v, MADE, ("Make subtitles", BY_LISTENING), on == .Made(.Same), how, .PickCaptions(.Made(.Same)))
+        track_row(mut v, MADE + 1, ("Make them in English", ""), on == .Made(.English), how, .PickCaptions(.Made(.English)))
+        let said = w.making_words()
+        if !said.is_empty() { menu_note(mut v, "making", said, how.1 - 24.0) }
+    } else if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", how.1 - 4.0) }
+    if there && inside.any({ c => c.pictures }) { v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 }); menu_note(mut v, "pictures", "This film also has subtitles that are pictures. A television cannot show those.", how.1 - 24.0) }
+}
+
+/// What the row of the subtitles `i` from a file of their own says.
+priv fn offered_words(w: Watching, i: u64) -> (str, str) {
+    let o: view bloodstream.core.Caption = w.offered[i]
+    (language_name(o.language), if w.missing.contains(o.url) { "Did not come" } else { o.name.clone() })
+}
+
+// ---- the second subtitles
+
+/// The way to them, and which ones are on.
+priv fn under_row(w: Watching, how: (Ink, f32), mut v: ui.View<Msg>) {
+    v.col("two", ui.Box { pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("under", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: menu_row(mut v, how.0.lights(v, "under")) }) { mut v =>
+            v.on_click(.OpenMenu(.Under))
+            let now = if w.under == .Off { "Off" } else { language_name(w.language_of_captions(w.under)) }
+            v.describe(0, "Second subtitles, $now")
+            v.text("label", if how.1 < 240.0 { "Second" } else { "Second subtitles" }, v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            line(mut v, "now", now, (NAME, if w.under == .Off { CINEMA.soft } else { CINEMA.text }), std.num.min(v.measure_text(now, NAME) + 1.0, how.1 - 146.0))
+            symbol(mut v, "more", .Right, CINEMA.soft)
+        }
+    }
+}
+
+/// All that can stand under the first ones, in the place of their menu. Its heading leads back.
+priv fn under_menu(a: App, w: Watching, most: f32, how: (Ink, f32), mut v: ui.View<Msg>) {
+    v.col("under", ui.Box { w: .Fixed { pt: how.1 }, gap: 1.0 }) { mut v =>
+        v.row("back", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: menu_row(mut v, how.0.lights(v, "back")) }) { mut v =>
+            v.on_click(.OpenMenu(.Captions))
+            v.describe(0, "Back to the subtitles")
+            symbol(mut v, "left", .Left, CINEMA.soft)
+            v.text("text", "Second subtitles", v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+        }
+        v.scroll("list", ui.Box { max_h: most, gap: 1.0 }) { mut v =>
+            track_row(mut v, 0, ("Off", ""), w.under == .Off, how, .PickUnder(.Off))
+            let all = a.under_rows()
+            let words = told_apart([under_words(w, c) for c in all])
+            for i in 0..all.len() { track_row(mut v, 1 + i, words[i], w.under == all[i], how, .PickUnder(all[i])) }
+        }
+    }
+}
+
+priv fn under_words(w: Watching, which: Captions) -> (str, str) {
+    if which is .Outside(i) { return offered_words(w, i) }
+    if which is .Inside(n) && w.playable is .Some(p) && p.captions.find_index({ c => c.number == n }) is .Some(i) { choice_words(p.captions[i]) } else { ("", "") }
+}
+
+// ---- sound
+
+/// Whether there is anything to choose of the sound.
+priv fn has_sounds(a: App, w: Watching) -> bool { sounds_of(a, w).len() > 1 || a.in_stereo() is .Some(_) || !a.heard_elsewhere().is_empty() }
+
+/// The sounds of what plays. A television takes an address as it is, so there is nothing to choose of it there.
+priv fn sounds_of(a: App, w: Watching) -> Vec<bloodstream.relay.Choice> { match w.playable { .Some(p) => if a.is_casting() && a.plays_address() { [] } else { p.sounds.clone() }, .None => [] } }
+
+priv fn sound_rows(a: App, w: Watching, how: (Ink, f32), mut v: ui.View<Msg>) {
+    let (sounds, elsewhere) = (sounds_of(a, w), a.heard_elsewhere())
+    let sound = match w.playable { .Some(p) => p.sound, .None => 0 }
+    let words = told_apart([choice_words(c) for c in sounds])
+    for i in 0..sounds.len() { track_row(mut v, i, words[i], sounds[i].number == sound, how, .PickSound(sounds[i].number)) }
+    // A television can show the picture without the sound, and nobody sees that from here.
+    if a.in_stereo() is .Some(on) { track_row(mut v, 500, ("In stereo", "If you hear nothing"), on, how, .InStereo(!on)) }
+    if elsewhere.is_empty() { return }
+    if sounds.is_empty() { track_row(mut v, 600, ("As it is", ""), true, how, .OpenMenu(.Captions)) }
+    menu_heading(mut v, "elsewhere", "From another source")
+    for i in 0..elsewhere.len() { track_row(mut v, OUTSIDE + i, (language_name(elsewhere[i]), ""), false, how, .HearIn(elsewhere[i].clone())) }
+}
+
+// ---- in the small window
+
+/// The menu there takes the whole of it, since it has no room beside the film: the subtitles, and the sound beside them.
+priv fn draw_float_menu(a: App, w: Watching, size: (f32, f32), ink: Ink, mut v: ui.View<Msg>) {
+    let two = w.menu != .Under && has_sounds(a, w)
+    let (wide, high) = (size.0 - 12.0, size.1 - 12.0)
+    let each = if two { ((wide - 6.0) / 2.0).round() } else { wide }
+    v.row("menu", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.88)), fade_enter: true, fade_exit: true }) }) { mut v =>
+        // A press between the rows does not reach the film below.
+        v.on_click(.Moved)
+        if w.menu == .Under { under_menu(a, w, high - ROW_H, (ink.clone(), wide), mut v); return }
+        v.col("subtitles", ui.Box { w: .Fixed { pt: each }, gap: 1.0 }) { mut v =>
+            float_heading(mut v, "Subtitles", .Some(ink.clone()))
+            let under = a.can_read_two()
+            v.scroll("list", ui.Box { max_h: std.num.max(high - ROW_H - (if under { ROW_H + 13.0 } else { 0.0 }), ROW_H), gap: 1.0 }) { mut v => subtitle_rows(a, w, (ink.clone(), each), mut v) }
+            if under { under_row(w, (ink.clone(), each), mut v) }
+        }
+        if two {
+            v.col("sounds", ui.Box { w: .Fixed { pt: each }, gap: 1.0 }) { mut v =>
+                float_heading(mut v, "Sound", .None)
+                v.scroll("list", ui.Box { max_h: high - ROW_H, gap: 1.0 }) { mut v => sound_rows(a, w, (ink.clone(), each), mut v) }
+            }
+        }
+    }
+}
+
+/// The name of a list. The first one leads back to the film.
+priv fn float_heading(mut v: ui.View<Msg>, name: str, back: Option<Ink>) {
+    let look = match back { .Some(ink) => menu_row(mut v, ink.lights(v, "heading")), .None => ui.StyleId.none() }
+    v.row("heading", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+        if back is .Some(_) { v.on_click(.OpenMenu(.Captions)); v.describe(0, "Back to the film"); symbol(mut v, "left", .Left, CINEMA.soft) }
+        v.text("text", name, v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+    }
+}
+
+// ---- what the rows say
+
+/// One track to choose, with a check when it is on. `how` is the ink, and how wide the row is.
+priv fn track_row(mut v: ui.View<Msg>, ix: u64, words: (str, str), on: bool, how: (Ink, f32), move msg: Msg) { choice_in(mut v, ix, words, (on, how.1), how.0, move msg) }
+
+/// "German", and what else the file says of it: "Full", "Forced". A track without a language goes by its name.
+priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
+    // A sound without a name of its own is told apart from the others by its sort, and so are subtitles that are pictures.
+    let kind = if c.pictures { "Pictures" } else { c.kind.clone() }
+    let nameless = bloodstream.media.language_name(c.language) == bloodstream.media.language_name("") && !c.name.is_empty()
+    let label = if nameless { c.name.clone() } else { language_name(c.language) }
+    let name = if nameless { "" } else { beyond(c.name, label) }
+    (label, std.text.join([s.clone() for s in [if name.is_empty() { kind } else { name }, if c.forced { "Forced" } else { "" }] if !s.is_empty()], " · "))
+}
+
+/// What a name says beyond the language, which stands before it already: "dub" for "Persian dub", and "SDH" for "English (SDH)".
+priv fn beyond(name: str, language: str) -> str {
+    let rest = if std.text.lower(name).starts_with(std.text.lower(language)) { name[language.len()..].trim().clone() } else { return name.clone() }
+    if rest.starts_with("(") && rest.ends_with(")") && rest.len() > 2 { rest[1..rest.len() - 1].trim().clone() } else if rest.starts_with("- ") || rest.starts_with("· ") { name.clone() } else { rest }
+}
+
+/// The same words with a number, where several rows would read the same.
+priv fn told_apart(all: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..all.len() {
+        let same = [k for k in 0..all.len() if all[k] == all[i]]
+        let n = (same.find_index({ k => k == i }) ?? 0) + 1
+        out.push(if same.len() < 2 { all[i].clone() } else { (all[i].0.clone(), if all[i].1.is_empty() { "Track $n" } else { "${all[i].1} · $n" }) })
+    }
+    out
+}

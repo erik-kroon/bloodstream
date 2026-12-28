@@ -2,7 +2,7 @@
 namespace bloodstream
 
 @derive(Copy, Eq, Show)
-pub enum Setting { Quality, Size, Subtitles, Letters, Speech, Screen, Next, Skips, OnTop, Look, Density, Room, Tunnel, News }
+pub enum Setting { Quality, Size, Subtitles, Under, Letters, Speech, Screen, Next, Skips, OnTop, Look, Density, Room, Tunnel, News }
 
 pub enum Msg {
     /// A worker has something.
@@ -56,6 +56,7 @@ pub enum Msg {
     Undo
     /// The subtitles so many seconds later, or sooner.
     ShiftWords(f64)
+    ShiftUnder(f64)
     /// Past the intro, or whatever else is offered to be skipped.
     SkipPart
     SeekTo(f32)
@@ -70,7 +71,10 @@ pub enum Msg {
     Full
     OpenMenu(Menu)
     PickCaptions(Captions)
+    PickUnder(Captions)
     PickSound(u64)
+    /// A sound in this language, which only other sources have.
+    HearIn(str)
     /// None leaves it to the player: see `quality.blood`.
     PickQuality(Option<bloodstream.core.Quality>)
     CastTo(bloodstream.engine.Device)
@@ -96,6 +100,8 @@ pub enum Msg {
     FloatSized { width: f32, height: f32 }
     CloseFilm
     CloseAll
+    /// The bar that comes over any app: see `quick.blood`.
+    Quick(Ask)
     // Settings
     Choose { which: Setting, word: str }
     AddonTyped(ui.FieldChange)
@@ -127,10 +133,10 @@ pub enum Msg {
 }
 
 /// Whether the person did it, rather than time or a worker.
-pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Dragged(_) | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
+pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Quick(_) | .Resized { .. } | .Moved | .Dragged(_) | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
-pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) | .PickQuality(_) | .InStereo(_) }
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickUnder(_) | .PickSound(_) | .HearIn(_) | .PickQuality(_) | .InStereo(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { a.engine_gone_at = a.now; for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
@@ -194,6 +200,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Chapter(on) => if a.is_watching() && a.watch[0].chapter_beside(on) is .Some(to) { a.seek(to) }
         .Undo => a.undo_leap()
         .ShiftWords(by) => a.shift_words(by)
+        .ShiftUnder(by) => a.shift_under(by)
         .SkipPart => if a.skippable() is .Some(p) { a.seek(p.to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
@@ -211,7 +218,9 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Full => if a.floats() { a.take_float(false); a.fill_screen(true) } else { a.fill_screen(!a.full) }
         .OpenMenu(m) => a.open_menu(m)
         .PickCaptions(c) => { a.keep_captions(c); a.pick_captions(c); if c == .Off && a.is_watching() { a.watch[0].menu = .Closed } }
+        .PickUnder(c) => { a.keep_under(c); a.pick_under(c) }
         .PickSound(n) => a.pick_sound(n)
+        .HearIn(language) => a.hear_in(language)
         .PickQuality(q) => a.pick_quality(q)
         .CastTo(d) => a.cast_to(d)
         .AirPlay => a.ask_airplay()
@@ -224,9 +233,10 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Float => a.take_float(!a.floats())
         .FloatTo(s) => { if a.floats() { a.show_pages() } else { a.take_float(true) }; a.go(.Section(s)) }
         .FloatHeld(grip) => a.float.grip = grip
-        .FloatOver(over) => a.float.over = over
+        .FloatOver(over) => { a.float.over = over; if !over && a.floats() { a.watch[0].menu = .Closed } }
         .FloatSized { width, height } => a.float.at = .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: width.to_f64(), h: height.to_f64() })
         .CloseAll => a.close_pages()
+        .Quick(ask) => a.hear_quick(ask)
         .CloseFilm => a.close_film()
         .Choose { which, word } => { a.unfolded = .None; a.set(which, word) }
         .AddonTyped(c) => { let _ = a.addon.apply_change(c) }
@@ -486,19 +496,10 @@ priv fn App.aim(mut a: App, at: Option<f32>, held: bool) {
 }
 
 priv fn App.open_menu(mut a: App, m: Menu) {
-    if !a.is_watching() || m is .Cast && !a.can.cast || m is .Quality && a.watch[0].menu != m && !a.can_change_quality() { return }
+    if !a.is_watching() || m is .Cast && !a.can.cast || m is .Quality && a.watch[0].menu != m && !a.can_change_quality() || m is .Under && !a.can_read_two() { return }
     a.watch[0].moved = a.now
     a.watch[0].menu = if a.watch[0].menu == m { .Closed } else { m }
     if a.watch[0].menu is .Cast { a.watch[0].looking = true; a.jobs.push(.Devices); a.fetch_along() }
-}
-
-priv fn App.pick_sound(mut a: App, n: u64) {
-    if !a.is_watching() { return }
-    let .Some(source) = a.watch[0].source.clone() else { return }
-    // The next episode begins with the same language.
-    let (title, language) = (a.watch[0].title.clone(), match a.watch[0].playable { .Some(p) => language_of(p.sounds, n), .None => "" })
-    if !language.is_empty() { a.library.keep_sound(title, language); a.save_library() }
-    a.open_with(source, .Some(n))
 }
 
 // ---- settings
@@ -507,7 +508,9 @@ priv fn App.set(mut a: App, which: Setting, word: str) {
     match which {
         .Quality => a.settings.quality = match word { "4K" => .P2160, "720p" => .P720, "480p" => .P480, _ => .P1080 }
         .Size => a.settings.size = bloodstream.core.Size.named(word)
-        .Subtitles => a.settings.subtitles = word.clone()
+        // Nobody reads the same twice.
+        .Subtitles => { a.settings.subtitles = word.clone(); if a.settings.under == word { a.settings.under = "" } }
+        .Under => a.settings.under = word.clone()
         .Letters => a.settings.letters = bloodstream.core.Letters.named(word)
         .Speech => a.settings.speech = word.clone()
         .Screen => a.settings.screen = match word { "IINA" => .Iina, "VLC" => .Vlc, "mpv" => .Mpv, _ => .Here }
@@ -546,7 +549,7 @@ pub fn App.land(mut a: App, done: Done) {
         .List { spot, list, asked, titles } => a.take_list(spot, (list.clone(), asked.clone()), titles)
         .Detail { id, detail } => a.take_detail(id, detail)
         .Streams { base, video, sources } => a.take_streams(base, video, sources)
-        .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.watch[0].offered.append_cloned(a.few_captions(all)); a.choose_captions() }
+        .Captions { video, all } => if a.watch.any({ w => w.video == video }) { a.offer_more(all) }
         .CaptionFile { url, try_number, lines } => a.take_lines(url, try_number, lines)
         .Picture { url, pixels } => a.pictures.land(url, pixels.clone())
         .Opened { try_number, file, film } => a.take_film(try_number, file, film)
@@ -568,6 +571,8 @@ pub fn App.land(mut a: App, done: Done) {
         .Renewal(d) => a.take_renewal(d)
         .Tunnels(news) => a.take_tunnels(news)
         .Marks { show, marks } => a.take_marks(show, marks)
+        .Small { url, pixels } => a.take_small(url, pixels)
+        .Catalog { finder, rest } => a.take_catalog(finder.clone(), rest)
         .Trouble(why) => a.tell(why)
     }
     a.settle_airplay()
@@ -586,18 +591,6 @@ priv fn App.ask_again(mut a: App) {
     for x in a.addons({ x => x.catalogs }) { if !a.manifests.any({ m => m.addon.base == x.base }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
     for i in 0..a.rows.len() { if a.rows[i].load == .Failed { a.rows[i].load = .Waiting; a.jobs.push(.List { spot: .Home, list: a.rows[i].list.clone(), asked: a.rows[i].asked.clone() }) } }
     a.pictures.forget_missing()
-}
-
-/// Lines came for the subtitles at `url`. They are only of use while those are the ones that were picked, or while nobody reads any.
-priv fn App.take_lines(mut a: App, url: str, try_number: u64, lines: Vec<bloodstream.media.Line>) {
-    if !a.watch.any({ w => w.try_number == try_number }) || a.take_along(url, lines) { return }
-    if a.watch[0].captions is .Outside(i) {
-        if i >= a.watch[0].offered.len() || a.watch[0].offered[i].url != url { return }
-        if lines.is_empty() { a.tell("Those subtitles did not come.") }
-    }
-    a.watch[0].lines = lines.clone()
-    a.go_there()
-    a.tend_words_there()
 }
 
 priv fn App.take_manifest(mut a: App, base: str, all: Result<bloodstream.sources.Manifest, bloodstream.sources.Trouble>) {
@@ -654,6 +647,7 @@ priv fn home_name(l: bloodstream.sources.Shown) -> str {
 priv fn App.take_list(mut a: App, spot: Spot, of: (bloodstream.sources.Shown, bloodstream.sources.Asked), titles: Result<Vec<bloodstream.core.Title>, bloodstream.sources.Trouble>) {
     match spot {
         .Home => if a.rows.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.rows[i], titles) }
+        .Quick => if a.bar.asked.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.bar.asked[i], titles); a.look_quickly() }
         .Found => if a.found.find_index({ r => r.awaits(of) }) is .Some(i) { fill(mut a.found[i], titles) }
         .Films => if a.films.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.films = .Some(own) }
         .Shows => if a.shows.clone() is .Some(r) && r.awaits(of) { let own = r.clone(); fill(mut own, titles); a.shows = .Some(own) }
@@ -677,6 +671,7 @@ priv fn fill(mut r: Row, titles: Result<Vec<bloodstream.core.Title>, bloodstream
 
 priv fn App.take_detail(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
     if detail is .Ok(d) { a.learn_episodes(d) }
+    a.take_show(id, detail)
     a.learn_airing(id, detail)
     if !a.desk.any({ d => d.title.id == id }) { return }
     match detail {
@@ -710,27 +705,4 @@ priv fn App.first_season(a: App, d: bloodstream.core.Detail) -> u32 {
     let first: u32 = if all.is_empty() { 1 } else { all[0] }
     let next = a.next_up(d)
     if next is .Some(i) { d.episodes[i].season } else { first }
-}
-
-/// The title at the top of the first page: that one, or else one to discover, another each day.
-pub fn App.hero(a: App) -> Option<bloodstream.core.Title> {
-    if a.going_first() is .Some(g) { return .Some(g.title.clone()) }
-    for r in a.rows { if !r.titles.is_empty() { return .Some(r.titles[a.wall.to_u64() / 86_400 % std.num.min(r.titles.len(), 7)].clone()) } }
-    .None
-}
-
-/// Titles of the same kind with most genres in common, out of all that was seen in lists.
-pub fn App.similar(a: App) -> Vec<bloodstream.core.Title> {
-    if a.desk.is_empty() { return [] }
-    let me = a.desk[0].title.clone()
-    let all: Vec<(u64, bloodstream.core.Title)> = []
-    for r in a.rows {
-        for t in r.titles {
-            if t.id == me.id || t.kind != me.kind || all.any({ x => x.1.id == t.id }) { continue }
-            let same = t.genres.filter({ g => me.genres.contains(g) }).len()
-            if same > 0 { all.push((same * 100 + t.rating.to_u64(), t.clone())) }
-        }
-    }
-    all.sort_by { x, y => y.0.cmp(x.0) }
-    [all[i].1.clone() for i in 0..std.num.min(all.len(), a.across())]
 }

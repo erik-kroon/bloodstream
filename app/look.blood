@@ -44,6 +44,7 @@ pub fn sample(name: str) -> Option<App> {
         }
         "library" => a.page = .Section(.Library)
         "kept" => { a.sample_kept(); a.page = .Section(.Library) }
+        "settings-two" => { a.page = .Section(.Settings); a.settings.under = "per"; a.unfolded = .Some(.Under) }
         "settings-kept" => { a.sample_kept(); a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("room").child("rows").child("forget").child("row").child("ask"); a.settle = false }
         "settings-carry" => { a.page = .Section(.Settings); a.want = page_id().child("settings").child("page").child("carry").child("rows").child("bring").child("do"); a.settle = false }
         "film-kept" | "film-unkeep" => { a.sample_kept(); a.open_sample(film); if name == "film-unkeep" { a.sure = .Unkeep(0) } }
@@ -67,6 +68,7 @@ pub fn sample(name: str) -> Option<App> {
             }
         }
         "settings" => a.page = .Section(.Settings)
+        "quick" | "quick-going" | "quick-none" | "settings-quick" | "settings-quick-keys" => a.quick_sample(name)
         "settings-channels" => {
             a.settings.addons = [a.settings.addons[0].clone(), bloodstream.core.Addon { base: bloodstream.core.Addon.list_base("https://tv.example/public/news.m3u?key=1"), name: "news", catalogs: true, streams: true }]
             a.page = .Section(.Settings)
@@ -84,7 +86,7 @@ pub fn sample(name: str) -> Option<App> {
         }
         "show" => a.open_sample(show)
         "show-waiting" => { a.open_sample(show); a.sample_waiting() }
-        "finding" | "opening" | "playing" | "captions" | "captions-made" | "cast" | "cast-none" | "quality" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
+        "finding" | "opening" | "playing" | "captions" | "captions-made" | "two" | "two-menu" | "two-picks" | "address" | "cast" | "cast-none" | "quality" | "casting" | "airplay" | "surround" | "failed" => a.watch_sample(film, name)
         // The network is gone, for the film and before there is one.
         "away" | "finding-away" => { a.watch_sample(film, name); a.sample_away(name != "away") }
         // The VPN that films come through is off, and Settings with two that are on, and with a chosen one that is not.
@@ -111,7 +113,7 @@ pub fn sample(name: str) -> Option<App> {
         // An episode in the first seconds of its intro.
         "intro" => { a.watch_sample(show, name); a.watch[0].time = 48.0; a.watch[0].said = "" }
         // An episode, its end with the card of the next one, the film in its small window, with the pointer at its edge, one that failed there, and the pages beside that.
-        "episode" | "ending" | "float" | "float-failed" | "float-away" | "float-edge" | "beside" => {
+        "episode" | "ending" | "float" | "float-failed" | "float-away" | "float-edge" | "float-menu" | "float-two" | "beside" => {
             a.watch_sample(if name == "episode" || name == "ending" { show } else { film }, name)
             if name == "episode" || name == "ending" {
                 a.watch[0].video = "${a.watch[0].title.id}:1:2"
@@ -121,6 +123,8 @@ pub fn sample(name: str) -> Option<App> {
             if !(name == "episode" || name == "ending") {
                 a.float = Floating { on: true, over: name != "beside", shut: name == "float-failed", near: if name == "float-edge" { .Some(.Edge { x: .High, y: .Low }) } else { .None }, at: .Some(bloodstream.window.Rect { x: 0.0, y: 0.0, w: FLOAT_W, h: 236.0 }) }
                 a.page = .Section(.Home)
+                if name == "float-menu" { a.sample_two(); a.watch[0].menu = .Captions }
+                if name == "float-two" { a.sample_two() }
                 if name == "float-away" { a.sample_away(false) }
                 if name == "float-failed" { a.watch[0].stage = .Failed("Bloodstream tried 6 sources, and none would play. Pick another one, or try again later.") }
             }
@@ -196,7 +200,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.torrent = .Some(bloodstream.engine.Torrent { state: "downloading", progress_pct: 37.5, download_bps: 6_200_000, peers: bloodstream.engine.Peers { live: 24, seeders: 18, seen: 412 } })
     w.captions = .Inside(3)
     w.said = if t.kind is .Series { "How long will I live?\nUntil the break of dawn." } else { "They’re coming to get you, Barbara.\nStop it! You’re ignorant." }
-    w.offered = [bloodstream.sources.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.sources.Caption { language: "swe", url: "https://b" }]
+    w.offered = [bloodstream.core.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.core.Caption { language: "swe", url: "https://b" }]
     w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
     w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" | "airplay" | "surround" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
     if name == "captions" { w.menu = .Captions }
@@ -219,6 +223,26 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     // On a television whose name nobody knows, with the menu open, where one takes another one or gives the film back.
     if name == "airplay" { w.air = .There; w.menu = .Cast; w.casting = .Some(bloodstream.engine.Casting { active: true, state: "PLAYING", current_time: 2400.0, duration: 5760.0, volume: 1.0 }) }
     a.watch = [w]
+    if name == "two" || name == "two-menu" || name == "two-picks" { a.sample_two(); a.watch[0].menu = if name == "two" { .Closed } else if name == "two-menu" { .Captions } else { .Under } }
+    if name == "address" { a.sample_address() }
+}
+
+/// Two languages at once, one from the file and one from an add-on.
+priv fn App.sample_two(mut a: App) {
+    a.watch[0].offered = [bloodstream.core.Caption { language: "per", url: "https://c", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.core.Caption { language: "swe", url: "https://b" }]
+    a.watch[0].under = .Outside(0)
+    a.watch[0].under_said = "دارند می‌آیند سراغت، باربارا.\nبس کن! تو نمی‌فهمی."
+}
+
+/// From an address with two sounds inside, which brings its subtitles along. One file has two languages, and another source is in French.
+priv fn App.sample_address(mut a: App) {
+    let source = bloodstream.core.Source { name: "Night of the Living Dead 1080p", from: "Public Domain Movies", url: "https://films.example/night.m3u8", facts: bloodstream.core.Facts.from_name("1968 1080p") }
+    a.watch[0].source = .Some(source.clone())
+    a.watch[0].sources = [source.clone(), bloodstream.core.Source { url: "https://films.example/nuit.m3u8", facts: bloodstream.core.Facts.from_name("1968 1080p French"), ..source.clone() }]
+    a.watch[0].playable = .Some(bloodstream.relay.Playable { key: "k", url: source.url.clone(), length: 5760.0, sounds: [bloodstream.relay.Choice { number: 0, language: "", name: "Original" }, bloodstream.relay.Choice { number: 1, language: "fa", name: "Persian dub" }] })
+    a.watch[0].offered = [bloodstream.core.Caption { language: "en", url: "https://1", own: true }, bloodstream.core.Caption { language: "fa", url: "https://2", own: true }, bloodstream.core.Caption { language: "English + Farsi", url: "https://3", own: true }, bloodstream.core.Caption { language: "swe", url: "https://4", name: "Night.1968.srt" }]
+    a.watch[0].captions = .Outside(0)
+    a.watch[0].menu = .Captions
 }
 
 /// A newer Bloodstream: offered, only on its page, on its way, failed, and while a film floats.
@@ -234,6 +258,27 @@ priv fn App.renewal_sample(mut a: App, film: bloodstream.core.Title, name: str) 
         a.want = page_id().child("settings").child("page").child("version").child("rows").child("looks").child("on").child("action")
         a.settle = false
     }
+}
+
+/// The quick search: with something typed that fits a name, an episode and a person, with nothing typed, with what nobody has, and its
+/// settings, also while they wait for keys.
+priv fn App.quick_sample(mut a: App, name: str) {
+    a.settings.quick.on = true
+    if name.starts_with("settings") {
+        a.page = .Section(.Settings)
+        a.bar.listens = name.ends_with("keys")
+        a.want = page_id().child("settings").child("page").child("quick").child("rows").child("login").child("switch").child("action")
+        a.settle = false
+        return
+    }
+    let all = [bloodstream.core.Card { title: t.clone(), people: ["Buster Keaton", "Duane Jones", "Cary Grant"] } for t in titles(.Movie, 0)]
+    for t in titles(.Series, 5) { all.push(bloodstream.core.Card { title: t.clone(), episodes: [bloodstream.core.Named { id: "${t.id}:1:$n", season: 1, number: n, name: ["The Night Train", "A Town Without Doors", "Nightfall"][(n - 1).to_u64()].clone(), released: "2019-04-1$n" } for n in 1..4u32] }) }
+    a.bar.catalog = bloodstream.core.Finder.new(move all)
+    a.bar.open = true
+    a.bar.going = a.onward()
+    let words = match name { "quick" => "night", "quick-none" => "qqqq", _ => "" }
+    a.bar.typed = ui.TextField { selection: ui.FieldSelection { anchor: words.len(), caret: words.len() }, value: words }
+    a.look_quickly()
 }
 
 /// The parts of a film, and of an episode as such files have them.
@@ -253,15 +298,21 @@ pub fn look(move a: App, path: str, large: (f32, f32), point: Option<(f32, f32)>
     let saved = false
     let theme = a.ink().theme
     // The small window is photographed for its own sake, and not when it is beside the pages.
-    let win: Win = if a.floats() && a.float.over { .Float } else { .Main }
+    let win: Win = if a.bar.open { .Quick } else if a.floats() && a.float.over { .Float } else { .Main }
     if win == .Float && a.float.at is .Some(at) { size = (at.w.to_f32(), at.h.to_f32()) }
-    let kind: ui.app.WindowKind = if win == .Float { .FloatingPanel { size: ui.app.Size { w: size.0, h: size.1 } } } else { .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } } }
+    if win == .Quick { size = (QUICK_SIZE.w, QUICK_SIZE.h) }
+    let kind: ui.app.WindowKind = if win != .Main { .FloatingPanel { size: ui.app.Size { w: size.0, h: size.1 } } } else { .Standard { initial_size: ui.app.Size { w: size.0, h: size.1 }, toolbar: .Unified { sidebar_w: SIDEBAR } } }
     // The first turn opens the window, the pictures come in the second, and by the last one all that fades in is there.
     for turn in 0..40u64 {
-        let _ = r.next(mut a, { _a, mut sh => sh.window_with(win, "Bloodstream", ui.app.WindowSpec { kind, theme, motion: .Instant }) }, { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } }, { mut a, move m, mut _c => a.hear(m) })
+        let _ = r.next(mut a, { _a, mut sh => sh.window_with(win, "Bloodstream", ui.app.WindowSpec { kind, theme, motion: .Instant }) }, { id, a, mut v => match id { .Main => draw(a, mut v), .Float => draw_float(a, mut v), .Quick => draw_quick(a, mut v) } }, { mut a, move m, mut _c => a.hear(m) })
         if turn == 1 {
             let _ = show_drawn(mut a, mut r)
             r.with_window(win) { mut w =>
+                if win == .Quick {
+                    let urls = a.bar_pictures()
+                    let _ = a.bar.pictures.want(urls)
+                    for url in urls { let p = painted(url); a.bar.pictures.keep(url, w.upload_image(p.bytes, p.width.to_u64(), p.height.to_u64()), (p.width, p.height)) }
+                }
                 let urls = a.pictures_shown()
                 let _ = a.pictures.want(urls)
                 a.pictures.arrived = []

@@ -80,9 +80,10 @@ test "subtitles that were chosen as pictures come along with their language, and
     theirs.note(night, Watch { video: night.id.clone(), position: 90.0, length: 5760.0, at: NOW - 5 })
     theirs.entries[0].captions = "eng"
     theirs.keep_pictures(night, true)
+    theirs.keep_under(night, "per")
     let taught = mine.clone()
     let _ = taught.join(theirs.clone(), NOW)
-    assert taught.likes_pictures(night.id) && taught.entries[0].captions == "eng"
+    assert taught.likes_pictures(night.id) && taught.entries[0].captions == "eng" && taught.under(night.id) == "per"
     // Whoever chose something here keeps it, and the text it was.
     mine.entries[0].captions = "swe"
     let _ = mine.join(theirs, NOW)

@@ -1,0 +1,82 @@
+/// The menu of subtitles and sound as somebody uses it, over the film and in the small window.
+namespace bloodstream
+
+priv fn menu_node(path: [str]) -> ui.Id { let id = film_node(["menus", "panel"]); for p in path { id = id.child(p) }; id }
+
+/// The small window with its menu, or without.
+priv fn small_scene(a: App) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(4096, 420.0, 236.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw_float)
+    w
+}
+
+test "the second subtitles are one step into the menu, and Escape goes the same way back" {
+    let a = film_at("two-menu")
+    let w = film_scene(a)
+    act(mut w, mut a, .Activate { id: menu_node(["subtitles", "two", "under"]) })
+    assert a.watch[0].menu == .Under && a.shows_film()
+    press(mut w, mut a, .Escape)
+    assert a.watch[0].menu == .Captions
+    act(mut w, mut a, .Activate { id: menu_node(["subtitles", "two", "under"]) })
+    act(mut w, mut a, .Activate { id: menu_node(["under", "list"]).index(0) })
+    assert a.watch[0].under == .Off && a.watch[0].captions == .Inside(3)
+    // C closes it, and with the subtitles off there is no way to a second one.
+    a.hear(.OpenMenu(.Under))
+    later(mut w, mut a, 1)
+    press(mut w, mut a, .Char { ch: 'c' })
+    assert a.watch[0].menu == .Closed
+    a.hear(.PickCaptions(.Off))
+    a.hear(.OpenMenu(.Captions))
+    later(mut w, mut a, 1)
+    assert w.rect_of(menu_node(["subtitles", "list"])) is .Some(_) && w.rect_of(menu_node(["subtitles", "two"])) is .None
+}
+
+test "the first line stands still while the one under it comes and goes" {
+    let a = film_at("two")
+    a.watch[0].under_said = "سلام"
+    let w = film_scene(a)
+    let line = film_node(["said"]).index(1)
+    let here = w.rect_of(line)
+    assert here is .Some(_)
+    a.watch[0].under_said = ""
+    later(mut w, mut a, 1)
+    assert w.rect_of(line) == here
+    // Shift and the brackets move the second one alone.
+    act(mut w, mut a, .Key { key: .Char { ch: '{' }, mods: ui.Mods { shift: true } })
+    assert a.watch[0].under_shift == -0.25 && a.watch[0].shift == 0.0
+}
+
+test "the menu covers neither of the two, in the smallest window either" {
+    for size in [(860.0f32, 560.0f32), (1180.0, 760.0)] {
+        let a = film_at("two-menu")
+        a.width = size.0
+        a.height = size.1
+        let w = film_scene(a)
+        let (menu, under) = (place_of(w, menu_node([])), place_of(w, film_node(["said", "under"])))
+        assert under.h > 0.0 && between(menu, under) > 0.0
+    }
+}
+
+test "rows that would read the same have a number, and a name does not say its language twice" {
+    assert told_apart([("English", ""), ("English", "SDH"), ("English", "")]) == [("English", "Track 1"), ("English", "SDH"), ("English", "Track 2")]
+    assert beyond("Persian dub", "Persian") == "dub" && beyond("English (SDH)", "English") == "SDH" && beyond("Full", "German") == "Full" && beyond("English", "English") == ""
+    assert choice_words(bloodstream.relay.Choice { number: 0, language: "", name: "Original" }) == ("Original", "")
+}
+
+test "the small window has the same rows in its own menu, and Escape leaves that before the window" {
+    let a = film_at("float")
+    let small = ui.key("float")
+    let w = small_scene(a)
+    w.input_with(mut a, .Activate { id: small.child("buttons").child("top").child("captions").child("action") }, draw_float, film_on)
+    assert a.watch[0].menu == .Captions && a.floats()
+    let open = small_scene(a)
+    let list = small.child("menu").child("subtitles").child("list")
+    assert open.rect_of(list.index(0)) is .Some(_) && open.rect_of(small.child("menu").child("sounds")) is .Some(_) && open.rect_of(small.child("buttons")) is .None
+    open.input_with(mut a, .Key { key: .Escape }, draw_float, film_on)
+    assert a.watch[0].menu == .Closed && a.floats()
+    // It goes away with the pointer, as the buttons do.
+    a.hear(.OpenMenu(.Captions))
+    a.hear(.FloatOver(false))
+    assert a.watch[0].menu == .Closed
+}

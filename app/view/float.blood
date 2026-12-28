@@ -20,13 +20,16 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
             v.on_drag { ev => hold(ev, .Whole) }
             if !clear && w.stage is .Playing && w.picture is .Some(shape) && ui.ExternalSlot.new(FILM_SLOT) is .Some(s) { v.image("frame", fit(shape, (wide, high)), ui.ImageId.external(s)) }
         }
-        v.on_input { move e => if e.kind is .Down { clicks: 2, .. } { .Send(.Float) } else { .Pass } }
+        // Whoever presses twice in the menu means its rows.
+        if w.menu == .Closed { v.on_input { move e => if e.kind is .Down { clicks: 2, .. } { .Send(.Float) } else { .Pass } } }
         if w.stage is .Failed(why) { draw_float_failed(why, wide, ink, mut v) } else {
             if !(w.stage is .Playing) || is_stalled(a, w) { draw_float_waits(a, w, wide, mut v) }
-            if a.float.over || w.paused { draw_float_buttons(w, (wide, high), ink, mut v) }
+            let menu = w.menu == .Captions || w.menu == .Under
+            if (a.float.over || w.paused) && !menu { draw_float_buttons(a, w, (wide, high), ink, mut v) }
             let foot: f32 = if a.float.over || w.paused { 26.0 } else { 9.0 }
             draw_prints(a, wide, high, Floor { room: Spread { x: 0.0, y: 0.0, w: wide, h: high - foot } }, mut v)
-            if !w.said.is_empty() { draw_float_said(w, (wide, high), a.settings.letters.scale().to_f32(), foot, mut v) }
+            if !menu && !(w.said.is_empty() && w.under_said.is_empty()) { draw_float_said(w, (wide, high), a.settings.letters.scale().to_f32(), if a.has_pictures_on() { .None } else { .Some(foot) }, mut v) }
+            if menu { draw_float_menu(a, w, (wide, high), ink, mut v) }
         }
         // The corners lie over the edges.
         for y in [bloodstream.window.Side.Neither, .Low, .High] { for x in [bloodstream.window.Side.Neither, .Low, .High] { if x != .Neither || y != .Neither { rim(mut v, (x, y), (wide, high)) } } }
@@ -91,33 +94,33 @@ priv fn draw_float_waits(a: App, w: Watching, wide: f32, mut v: ui.View<Msg>) {
 priv fn draw_float_failed(why: str, wide: f32, ink: Ink, mut v: ui.View<Msg>) {
     v.stack("failed", ui.Box { h: .Fill }) { mut v =>
         v.col("words", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(28.0, 0.0) }) { mut v => paragraph(mut v, "why", why, (SMALL, CINEMA.text), (wide - 56.0, 4)) }
-        draw_float_ways(ink, mut v)
+        draw_float_ways(ink, .None, mut v)
     }
 }
 
-/// Close, and back to the large window.
-priv fn draw_float_ways(ink: Ink, mut v: ui.View<Msg>) {
-    v.row("top", ui.Box { h: .Fixed { pt: BUTTON + 2.0 * NEAR_EDGE }, justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(NEAR_EDGE, 0.0) }) { mut v =>
+/// Close, and back to the large window. Beside that, the subtitles and the sound, when there are any to choose from.
+priv fn draw_float_ways(ink: Ink, tracks: Option<(Mark, str)>, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed { pt: BUTTON + 2.0 * NEAR_EDGE }, gap: 2.0, align: .Center, pad: ui.Insets.xy(NEAR_EDGE, 0.0) }) { mut v =>
         icon_button(mut v, "close", .Close, "Close the film", .Quiet, ink, .CloseFilm)
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if tracks is .Some((mark, name)) { icon_button(mut v, "captions", mark, name, .Quiet, ink, .OpenMenu(.Captions)) }
         icon_button(mut v, "back", .Float, "Back to the large window", .Quiet, ink, .Float)
     }
 }
 
-/// As in the large window, and in letters that can still be read here.
-priv fn draw_float_said(w: Watching, size: (f32, f32), scale: f32, foot: f32, mut v: ui.View<Msg>) {
+/// As in the large window, and in letters that can still be read here: `foot` from the bottom, or at the top beside pictures.
+priv fn draw_float_said(w: Watching, size: (f32, f32), scale: f32, foot: Option<f32>, mut v: ui.View<Msg>) {
     let letters = std.num.max(std.num.clamp(size.1 * 0.062, 11.0, 26.0) * scale, 10.0)
-    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: letters * 0.2 })
-    let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(letters, ui.FACE_SEMIBOLD) })
-    v.col("said", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 1.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: foot } }) { mut v =>
-        let lines = folded(mut v, w.said, font(letters, ui.FACE_SEMIBOLD), size.0 - 16.0 - 2.0 * letters * 0.34).split("\n")
-        for i in 0..lines.len() { if !lines[i].trim_view().is_empty() { v.row_ix(i, ui.Box { w: .Hug, pad: ui.Insets.xy(letters * 0.34, 1.0), style: shade }) { mut v => v.text("words", lines[i], words) } } }
+    v.col("said", ui.Box { h: .Fill, align: .Center, justify: if foot is .Some(_) { .End } else { .Start }, gap: 1.0, pad: ui.Insets { left: 8.0, top: if foot is .Some(_) { 0.0 } else { 9.0 }, right: 8.0, bottom: foot ?? 0.0 } }) { mut v =>
+        said_lines(mut v, w.said, (letters, CINEMA.text), size.0 - 16.0)
+        if w.under != .Off { under_lines(mut v, w.under_said, letters, size.0 - 16.0, foot is .Some(_)) }
     }
 }
 
 /// Close and back at the top, Play in the middle with a step to each side, and at the bottom how far the film is.
-priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.View<Msg>) {
+priv fn draw_float_buttons(a: App, w: Watching, size: (f32, f32), ink: Ink, mut v: ui.View<Msg>) {
     v.stack("buttons", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.42)), fade_enter: true, fade_exit: true }) }) { mut v =>
-        draw_float_ways(ink, mut v)
+        draw_float_ways(ink, if has_choices(a, w) { .Some((if w.captions == .Off { .Words } else { .WordsOn }, tracks_name(a, w))) } else { .None }, mut v)
         v.row("middle", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
             if !w.is_live() { icon_button(mut v, "earlier", .Back10, "Back 10 seconds", .Quiet, ink, .Skip(-10.0)) }
             icon_button(mut v, "play", if w.paused { .Play } else { .Pause }, if w.paused { "Play" } else { "Pause" }, .Quiet, ink, .PlayPause)
@@ -137,7 +140,7 @@ priv fn draw_float_buttons(w: Watching, size: (f32, f32), ink: Ink, mut v: ui.Vi
 priv fn float_keys(a: App, w: Watching, mut v: ui.View<Msg>) {
     let plain = ui.Mods {}
     for (letter, to) in FILM_PAGES { v.key(.Char { ch: letter }, ui.Mods { cmd: true }, .FloatTo(to)) }
-    v.key(.Escape, plain, .Float)
+    v.key(.Escape, plain, if w.menu == .Closed { .Float } else { escape(a, w) })
     v.key(.Char { ch: 'p' }, plain, .Float)
     v.key(.Char { ch: 'f' }, plain, .Full)
     v.key(.Space, plain, .PlayPause)

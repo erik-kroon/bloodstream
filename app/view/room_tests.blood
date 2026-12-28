@@ -6,9 +6,9 @@ namespace bloodstream
 priv const NEAR: f32 = 6.0
 priv const NEAR_LIGHTS: f32 = 8.0
 
-priv const PAGES: [str; 38] = [
-    "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "live", "watching-live", "settings", "settings-tunnel", "film", "sources", "many", "show"
-    "playing", "away", "finding-away", "tunnel-off", "opening-tunnel-off", "episode", "intro", "ending", "captions", "cast", "cast-none", "quality", "casting", "airplay", "failed", "over", "over-show", "jumped", "beside", "disc-menu", "disc-cast", "disc-there"
+priv const PAGES: [str; 43] = [
+    "home", "home-waiting", "home-failed", "films", "films-years", "films-all-years", "search", "library", "live", "watching-live", "settings", "settings-quick", "settings-quick-keys", "settings-tunnel", "film", "sources", "many", "show"
+    "playing", "away", "finding-away", "tunnel-off", "opening-tunnel-off", "episode", "intro", "ending", "captions", "two-menu", "two-picks", "address", "cast", "cast-none", "quality", "casting", "airplay", "failed", "over", "over-show", "jumped", "beside", "disc-menu", "disc-cast", "disc-there"
 ]
 
 /// How far apart two boxes are, or 0 when they touch or lie over each other.

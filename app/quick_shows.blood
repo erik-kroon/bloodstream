@@ -1,0 +1,93 @@
+/// The episodes of a show in the quick search: they show under it, and Return begins with the right one without a page in between. Most shows
+/// are in no list, so the add-on that found one is asked for its episodes while somebody still looks at it.
+namespace bloodstream
+
+/// So many shows are asked about for the same words, and so many are remembered.
+priv const SHOWS_ASKED: u64 = 3
+priv const SHOWS_KEPT: u64 = 40
+/// So many episodes stand under a show that was named.
+priv const UNDER: u64 = 4
+
+/// All that is known of the episodes of a show, or nothing.
+pub fn App.show_known(a: App, id: str) -> Option<bloodstream.core.Detail> {
+    if a.bar.shows.find_index({ d => d.title.id == id }) is .Some(i) { return .Some(a.bar.shows[i].clone()) }
+    let i = a.bar.catalog.cards.find_index({ c => c.title.id == id && !c.episodes.is_empty() })?
+    let c: view bloodstream.core.Card = a.bar.catalog.cards[i]
+    .Some(bloodstream.core.Detail { title: c.title.clone(), episodes: [bloodstream.core.Episode { id: e.id.clone(), season: e.season, number: e.number, name: e.name.clone(), released: e.released.clone() } for e in c.episodes] })
+}
+
+/// Asks for the episodes of the shows that somebody most likely means.
+pub fn App.ask_shows(mut a: App) {
+    if !a.bar.open || a.bar.typed.value.trim().is_empty() || a.bar.ask_at is .Some(_) { return }
+    let q = bloodstream.core.Query.read(a.bar.typed.value)
+    let wanted: Vec<bloodstream.core.Title> = []
+    for i in 0..a.bar.answers.len() {
+        if i >= QUICK_LINES && i != a.bar.pick { continue }
+        let t = a.bar.answers[i].title.clone()
+        if t.kind is .Series && (q.names(t) || a.bar.moved && i == a.bar.pick) { wanted.push(t) }
+    }
+    for t in wanted { if a.bar.shows_asked < SHOWS_ASKED { a.ask_show(t) } }
+}
+
+priv fn App.ask_show(mut a: App, t: bloodstream.core.Title) {
+    if a.show_known(t.id) is .Some(_) || a.bar.silent.contains(t.id) || !a.bar.sought.insert(t.id.clone()) { return }
+    a.bar.shows_asked += 1
+    a.jobs.push(.Detail { base: a.home_of(t), kind: t.kind, id: t.id.clone() })
+}
+
+/// An add-on told of a show, or could not.
+pub fn App.take_show(mut a: App, id: str, detail: Result<bloodstream.core.Detail, bloodstream.sources.Trouble>) {
+    if !a.bar.sought.remove(id) { return }
+    let waits = a.bar.waits is .Some(t) && t.id == id
+    if waits { a.bar.waits = .None }
+    let found: Option<bloodstream.core.Detail> = match detail { .Ok(d) if !d.episodes.is_empty() => .Some(d.clone()), _ => .None }
+    let .Some(d) = found else {
+        // It is not asked for again and again. Return does that.
+        let _ = a.bar.silent.insert(id.clone())
+        if waits { a.bar.said = "Its episodes did not come. Return tries again." }
+        return
+    }
+    if a.bar.shows.len() >= SHOWS_KEPT { a.bar.shows = a.bar.shows.slice(1, a.bar.shows.len()) }
+    a.bar.shows.push(d)
+    a.bar.told = bloodstream.core.Finder.new([x.card() for x in a.bar.shows])
+    if !a.bar.open { return }
+    a.look_quickly()
+    if waits && a.bar.answers.find_index({ x => x.title.id == id && x.episode is .None }) is .Some(i) { a.play_answer(i) }
+}
+
+/// Somebody pressed a show before its episodes were here: it plays once they are, and the bar says so until then.
+pub fn App.wait_for_show(mut a: App, t: bloodstream.core.Title) {
+    a.bar.waits = .Some(t.clone())
+    a.bar.said = "Finding where to begin…"
+    let _ = a.bar.silent.remove(t.id)
+    a.ask_show(t)
+}
+
+/// The episode that Play means: where somebody is, or the first one. Nothing when the next one is not out yet.
+pub fn App.begin_with(a: App, d: bloodstream.core.Detail) -> Option<u64> {
+    if a.after_seen(d) is .Some(i) { return .Some(i) }
+    if a.library.entry(d.title.id) is .Some(i) && !a.library.entries[i].watches.is_empty() { .None } else { a.next_up(d) }
+}
+
+/// Puts the next episodes of a show that was named under it, so that one can take another one than Return would.
+pub fn App.spread_show(a: App, mut all: Vec<Answer>, q: bloodstream.core.Query) {
+    let .Some(i) = all[..std.num.min(all.len(), 3)].find_index({ x => x.title.kind is .Series && x.episode is .None && q.names(x.title) }) else { return }
+    let title = all[i].title.clone()
+    let .Some(d) = a.show_known(title.id) else { return }
+    let from = a.next_up(d) ?? return
+    // The line of a show that somebody is in the middle of names its episode already.
+    let named = a.bar.going.any({ o => o.title.id == title.id && o.plays() })
+    let (more, k): (Vec<Answer>, u64) = ([], if named { from + 1 } else { from })
+    while k < d.episodes.len() && more.len() < UNDER {
+        let e = d.episodes[k].clone()
+        k += 1
+        if e.season == 0 { continue }
+        more.push(Answer { title: title.clone(), episode: .Some(bloodstream.core.Named { id: e.id, season: e.season, number: e.number, name: e.name, released: e.released }), score: all[i].score })
+    }
+    let out: Vec<Answer> = []
+    for n in 0..all.len() {
+        if !more.any({ x => x.is_like(all[n]) }) { out.push(all[n].clone()) }
+        if n == i { for x in more { out.push(x.clone()) } }
+    }
+    all = out
+}

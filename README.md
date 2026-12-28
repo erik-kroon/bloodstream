@@ -35,6 +35,7 @@ The first time it looks for televisions, macOS may ask whether Bloodstream may f
 
 This page describes the newest code. The download is version 0.1.7, and this came after it. To have it now, build it yourself.
 
+- **A quick search from any app,** on a Mac.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 - **A film goes on by itself after the network was away,** where it was, also when you changed to another one.
 - **Films through your VPN only,** if you choose that in Settings. While it is off, nothing is fetched.
@@ -92,7 +93,7 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 
 <p align="center">
 <img src="docs/images/intro.png" width="49%" alt="The beginning of an episode, with an offer in the corner to skip the intro">
-<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left with four sizes under them, and the sounds of the film with their kinds on the right">
+<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left, with a second language and four sizes under them, and the sounds of the film with their kinds on the right">
 </p>
 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
@@ -100,9 +101,11 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 - **Chapters** show on the bar with their names.
 - **Skip the intro or the recap** of an episode with Return. Where the file does not say where it is, a list that people make together does, for some 3,900 shows. Or have intros, recaps and credits skipped **by themselves:** choose that in **Settings**. Command-Z goes back when it was wrong.
 - **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? `[` and `]` move them by a quarter of a second.
+- **Two subtitles at once,** for whoever reads two languages or learns one: choose **Second subtitles** in their menu, or once for all films in **Settings**. The second stand under the first, a little smaller. Shift with `[` and `]` moves them by themselves.
 - **Subtitles as large as you like:** four sizes, in their menu and in **Settings**.
 - **None in your language?** Bloodstream can make them: choose **Make subtitles** or **Make them in English** in the menu. It listens to the film on your computer, a minute or so ahead of you, and keeps what it wrote for the next time. It is quick, but not perfect: words can be wrong, and music can come out as words.
-- **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
+- **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD. When only another source has it in your language, that one is in the same list.
+- **The same from every source:** what is inside a file, inside an address, or in files that a source brings along is in one menu, in the small window too.
 - **Full screen, media keys, headphones and Control Center** work as you expect them to.
 
 ### Shows, one after another
@@ -123,12 +126,23 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 ### A small window
 
 <p align="center">
-<img src="docs/images/float.png" width="60%" alt="A film in the small window, with Play, ten seconds each way, the way back and Close on it, and its subtitles">
+<img src="docs/images/float.png" width="60%" alt="A film in the small window, with Play, ten seconds each way, the subtitles, the way back and Close on it, and what they say">
 </p>
 
-Press **P**, and the film floats over all your apps, in every space, while you look for the next one or do something else. Drag it anywhere, and size it by any edge or corner. It has its subtitles and its own controls, and comes back to the same place the next day. You can close the large window, and the film plays on.
+Press **P**, and the film floats over all your apps, in every space, while you look for the next one or do something else. Drag it anywhere, and size it by any edge or corner. It has its subtitles, their menu and its own controls, and comes back to the same place the next day. You can close the large window, and the film plays on.
 
 Or let **the whole window stay on top** of your other apps, as large as it is and with all its controls. Right-click the film on a Mac, and choose **While it plays**, which lets go when you pause, or **While it is open**. **Settings** have the same choice.
+
+### A quick search, from any app
+
+On a Mac, turn on **Search from any app** in **Settings**. From then on, **Option-Shift-Space** brings a small search bar over whatever you are doing. Type, press Return, and it plays.
+
+- **Whatever you remember of it will do:** the name of a film, a show or an episode, who is in it, a year, `tom hanks 1994`, `breaking bad s5e14` or `breaking bad season 5 episode 14`. A wrong letter is no trouble, and neither are accents.
+- **Half seen? It goes on where you stopped,** in the quality you chose in **Settings**. A show goes on with its next episode, or begins with its first, and the ones after that stand under it. Before you type, the bar shows what you were in the middle of.
+- **Command-Return** opens the page instead, and Escape puts the bar away.
+- **It answers from your computer.** Bloodstream gathers the lists of your add-ons, whichever ones you have, and looks in those while you type. The first time that takes a while, since it asks slowly and leaves an add-on alone that has had enough. What only an add-on can find comes in a moment later, a show with its episodes.
+- **Other keys?** Press the button beside **Keys** in **Settings**, and then the ones you want.
+- **It is there without the window.** Close Bloodstream’s window, and it stays in the menu bar and waits. You can take it out of the menu bar, or have it open when you log in.
 
 ### On your television
 
@@ -213,6 +227,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | Command-1 to 4 | Home, Films, Shows, Library |
 | Command-S, Command-E | Save it, or mark it as seen |
 | Command-, | Settings |
+| Option-Shift-Space, in any app | The quick search, on a Mac, once it is on in Settings |
 
 | While a film plays | |
 |---|---|
@@ -222,7 +237,7 @@ This is new, and was tried with two copies on one computer. Please [tell how it 
 | Command-Z | Back to where a far jump began |
 | Up and Down, M | Louder and quieter, mute |
 | C | Subtitles on and off |
-| `[` and `]` | Subtitles sooner or later |
+| `[` and `]` | Subtitles sooner or later, and with Shift the second ones |
 | F, P, T | Full screen, small window, television |
 | N, Shift-N | The next episode, and the one before |
 | Q | The quality, when there is another one |
@@ -237,7 +252,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 |---|---|---|
 | Picture | H.264, H.265 (HEVC), AV1, HDR10 and HLG | VP9, XviD and DivX, Dolby Vision with no picture for other screens |
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3, MP2 | Vorbis |
-| Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
+| Subtitles | SRT, WebVTT and ASS files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
@@ -268,7 +283,7 @@ Sources are torrents. While you watch, Bloodstream fetches the film from the oth
 
 Bloodstream has no account and no tracking. Your library, your settings and what you have watched stay on your computer. This is all that leaves it:
 
-- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
+- **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer. With the quick search on, they are also asked for their lists once a week, and for the episodes of the shows in your library and of the 60 at the top of a list, and they get what you type there once you stop for a moment, and are asked for the episodes of up to three shows that go by that name.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that, and choose it in **Settings**, so that nothing is fetched while it is off.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
@@ -284,6 +299,7 @@ The add-ons are asked over an encrypted connection, without cookies, and are not
 - **Films** that are being watched, and those you keep: `~/Library/Caches/Bloodstream/films`. A program that empties the caches deletes them too.
 - **What the kept films need to play without a network:** `~/Library/Application Support/Bloodstream/kept`
 - **What the add-ons answered:** `~/Library/Caches/Bloodstream/answers`
+- **What the quick search looks in:** `~/Library/Caches/Bloodstream/catalog.json`
 - **The list of intros and credits:** `~/Library/Caches/Bloodstream/intros.csv.gz`
 - **The last answer about new versions:** `~/Library/Caches/Bloodstream/renewal`
 - **Subtitles it made, and what it listens with:** `~/Library/Caches/Bloodstream/listening`

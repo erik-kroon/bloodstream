@@ -8,6 +8,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 | Watch something they know | Type three letters, **Command-Return** |
 | Read about it first | Type three letters, **Return**, and **Return** again to play |
 | Look around | Arrows and **Return** |
+| Watch something while they are in another app | **Option-Shift-Space**, a few letters, **Return** |
 
 ## The rules
 
@@ -45,11 +46,23 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 
 **The quality.** Its button is there when the film has another one, and not before. The menu says only what one sees, 4K or 720p, and not whether that is another source or inside the one that plays. The other one goes on from the same place, paused if it was, and comes from the same add-on if it can. When it does not play, two more are tried at most, and then the film is back as it was, with a sentence that says so. Automatic is there only where the player can change by itself. What was chosen counts for the next episode too, until somebody picks a source.
 
-**Subtitles.** Their menu has four sizes, and stays open while one tries them. Those that are pictures lie where the disc had them, but never under the controls. Text comes first in the same language, unless somebody chose the pictures.
+**Subtitles.** Their menu has four sizes, and stays open while one tries them. Those that are pictures lie where the disc had them, but never under the controls. Text comes first in the same language, unless somebody chose the pictures. What is inside a file, what is inside an address, and the files that a source brings along are one list, since nobody has to know how they came; those from add-ons are under it. A newer macOS writes down by itself what it hears in an address. That is last in the list, says that it is by listening, and comes on only when somebody asks for it, since words can be wrong in it. When a file does not come, the next one in the same language takes its place, and a sentence says so only when there is none.
 
-**Picture in picture.** The film goes into a small window that floats over all apps and in every space, and the pages are there again. One drags it by the film, and sizes it by its edges and corners, in the film's own shape. The pointer shows that as it does at any window, and a small mark lights up at the edge that it would take, also while another app is in front. It stays wholly on the display, and comes back to the same place, also the next day. Under the pointer it has Play, ten seconds each way, the way back and Close, and the subtitles show in it too. Whoever asks for a page while a film plays, with Command-, or Command-1 to 4, keeps the film like this.
+**Two subtitles.** Whoever reads two languages has the second under the first, a little smaller and softer. One row at the foot of the menu says which it is and leads to the list, so that the menu is as short as before for everybody else, and Escape goes the same way back. The first line stands still while the one under it comes and goes. The second are only there while the first are: C turns both off and on. When there are none in the first language, the second stand alone until some come. A language that is chosen is kept for the title, and Settings have one for all. Subtitles that are pictures cannot be the second. With pictures as the first, the second stand at the top of the film. Of those inside an address, a Mac reads one at a time, so there the second come from a file. A television gets only the first, and so does a film that is kept.
 
-**The film alone.** While a film floats, the large window can be closed like any other, and the film plays on. A click on the app in the Dock brings the large window back with the page it had, and so does Command with the key of a page in the small one. The way back in the small one brings the film along. When the film is closed or over and no window is left, the app ends, and the place is kept. Command-Q ends it at once. When a film cannot be played, the small window says why: nothing comes to the front that nobody asked for. Without a film that floats, closing the window ends the app.
+**Sound.** The sounds inside a file or an address are in the menu beside the subtitles. One inside an address changes at once, and a film from people begins again where it was. Under them are the languages that only other sources have, and pressing one opens the best of those at the same place. What was chosen is kept for the title: the language, or the name of a sound that has none. One that describes the picture, or has a commentary, plays only when somebody picks it.
+
+**Picture in picture.** The film goes into a small window that floats over all apps and in every space, and the pages are there again. One drags it by the film, and sizes it by its edges and corners, in the film's own shape. The pointer shows that as it does at any window, and a small mark lights up at the edge that it would take, also while another app is in front. It stays wholly on the display, and comes back to the same place, also the next day. Under the pointer it has Play, ten seconds each way, the way back and Close, and the subtitles show in it too. When there are subtitles or sounds to choose from, their button is beside the way back, and the same menu fills the small window; Escape or the pointer leaving closes it. Whoever asks for a page while a film plays, with Command-, or Command-1 to 4, keeps the film like this.
+
+**The film alone.** While a film floats, the large window can be closed like any other, and the film plays on. A click on the app in the Dock brings the large window back with the page it had, and so does Command with the key of a page in the small one. The way back in the small one brings the film along. When the film is closed or over and no window is left, the app ends, and the place is kept. Command-Q ends it at once. When a film cannot be played, the small window says why: nothing comes to the front that nobody asked for. Without a film that floats, closing the window ends the app, but not while the quick search is on.
+
+**The quick search.** On a Mac, and only once somebody turned it on. Its keys bring a bar over any app and in any space, in the upper part of the display that the pointer is on, without bringing Bloodstream to the front. One can type at once, also while macOS still brings it in. There is one field, seven lines and one line of help, and no other choices, since whoever comes here knows what they want.
+
+Before the first letter it shows what one is in the middle of, then what was saved, so its keys and Return go on with the film from last night. From the first letter on it looks in everything the add-ons have in their lists, which is kept on the computer: names, episodes, people and years. A name that is just what was typed comes first, then an episode called that, then whoever is in it, and among equals what more people want. The add-ons themselves are asked once nobody has typed for a moment, and what they find comes in under what is known. A season and an episode can be said in any way that people say them. A show that was named has its next episodes under it, and when nobody here knows them yet, its add-on is asked. The best line is the pick until an arrow or the pointer went to another one. That one stays the pick, whatever else comes in.
+
+Return plays it, with no page in between: where one stopped, the next episode of a show, or from the beginning, in the quality of the settings. When the episodes of a show are not here yet, the bar stays, says so in its last line and plays once they are. When they do not come, it says that, and Return tries again. Only a show whose next episode is not out yet opens its page, which says when it comes. Command-Return opens its page in the large window. Escape empties the field, and then puts the bar away, as do its keys and going to another app. A film that plays goes on until another one is chosen.
+
+While the quick search is on and can be called, by its keys or from the menu bar, closing the last window does not end the app. It then has no window and waits. The menu bar has the search, the window, the settings and the end. Opened at login, it comes without a window. The keys can be changed in Settings by pressing them. Those that type a letter or that other apps work with are refused with a sentence that says what to hold as well, and when macOS does not hand out the ones that were pressed, Settings say so.
 
 **On top.** The window with the film can stay over other apps, on a Mac, as it is and where it is. Never, which is how it starts, while the film plays, or for as long as it is open. A right click on the film, or a click with Control, brings that choice to the pointer, and Settings have it too. It neither pauses the film nor moves anything. The window lets go of the others by itself where it would only be in the way: on the pages, while the film floats or plays on a television, and in full screen, and with the second choice also after a pause, or when the film is over. Letting go, it stays where it is until somebody clicks another window. Between two episodes it stays on top. Menus and the panels that ask something still come over it, and it is in Mission Control like any other window. It stays in its own space: over every space, and over the full screen of another app, is what picture in picture is for.
 
@@ -86,6 +99,7 @@ Somebody opens Bloodstream to watch something. Everything else is in the way, so
 | Command-1 to 4 | Home, Films, Shows, Library |
 | Command-5 | Live, when an add-on has something for it |
 | Command-, | Settings |
+| Option-Shift-Space | the quick search, from any app, or the keys chosen for it |
 | Command-S | save to the library, or take it out |
 | Command-E | seen, or not seen |
 
@@ -103,8 +117,17 @@ While a film plays:
 | W | watch together: copy an invite, or copy it again |
 | N, Shift-N | the next episode, and the one before |
 | Command-Z | back to where a far jump began, and there again |
-| [ and ] | the subtitles a quarter of a second sooner, or later |
+| [ and ] | the subtitles a quarter of a second sooner, or later, and with Shift the second ones |
 | X | not the next episode, while its card is there |
 | P | picture in picture, and Escape or P there to come back. On the pages, Command-P |
 | Command-, and 1 to 4 | that page, with the film in picture in picture |
 | Escape | close the menu, leave full screen, close the film |
+
+In the quick search:
+
+| | |
+|---|---|
+| Up and Down | the line before, or after |
+| Return | play it, or go on with it |
+| Command-Return | its page |
+| Escape | empty the field, then close |

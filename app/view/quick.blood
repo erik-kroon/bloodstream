@@ -1,0 +1,180 @@
+/// The bar of the quick search: the field, what was found, and what the keys do to the line that burns.
+namespace bloodstream
+
+priv const QUICK_TOP: f32 = 60.0
+priv const QUICK_LINE: f32 = 54.0
+priv const QUICK_FOOT: f32 = 41.0
+/// Around the lines, and between the poster and the edge of its line.
+priv const QUICK_PAD: f32 = 8.0
+/// A poster of a line.
+priv const QUICK_ART: ui.Size = ui.Size { w: 28.0, h: 42.0 }
+priv const TYPED_BIG: ui.Font = font(20.0, ui.FACE_REGULAR)
+
+pub fn draw_quick(a: App, mut v: ui.View<Msg>) {
+    let ink = Ink { pick: ui.Id.none(), ..a.ink() }
+    let st = v.style(ui.Style { bg: .Some(ink.back), color: .Some(ink.text), font: BODY, radius: 14.0, clip_children: true })
+    v.stack("root", ui.Box { h: .Fill, style: st }) { mut v =>
+        v.col("top", ui.Box { h: .Fill }) { mut v => quick_field(mut v, a, ink) }
+        // Over the field, whose ground would hide it.
+        v.row("glass", ui.Box { h: .Fixed { pt: QUICK_TOP }, align: .Center, pad: ui.Insets { left: 22.0 } }) { mut v => symbol(mut v, "symbol", .Search, ink.soft) }
+        v.col("under", ui.Box { h: .Fill, pad: ui.Insets { top: QUICK_TOP } }) { mut v =>
+            v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) })
+            v.col("lines", ui.Box { h: .Fill, pad: ui.Insets.all(QUICK_PAD) }) { mut v =>
+                v.on_input { move e => match e.kind { .Wheel { dy, .. } => .Send(.Quick(.Roll(dy))), _ => .Pass } }
+                if a.bar.answers.is_empty() { quick_words(mut v, a, ink) }
+                for i in a.bar.from..std.num.min(a.bar.from + QUICK_LINES, a.bar.answers.len()) { quick_line(mut v, a, i, ink) }
+            }
+            quick_foot(mut v, a, ink)
+        }
+        // An edge that shows it on any ground, as the windows of macOS have one.
+        edge(mut v, ui.Size { w: QUICK_SIZE.w, h: QUICK_SIZE.h }, ink.line, 1.0, 14.0)
+    }
+}
+
+priv fn quick_field(mut v: ui.View<Msg>, a: App, ink: Ink) {
+    let words = if a.bar.typed.value.is_empty() { ink.faint } else { ink.text }
+    // The caret is as high as the field, so the field is only as high as its words.
+    let high = TYPED_BIG.line_height
+    let st = v.style(ui.Style { bg: .Some(ink.back), color: .Some(words), caret_ink: .Some(ink.bright), font: TYPED_BIG, pad: ui.Insets { left: 52.0, right: 20.0 } })
+    v.spacer("over", .Fill, .Fixed { pt: (QUICK_TOP - high) / 2.0 })
+    v.text_field("field", "Search films, shows, episodes and people", a.bar.typed, ui.FieldSpec { h: .Fixed { pt: high }, style: st }, { move c => .Quick(.Typed(c)) })
+    let plain = ui.Mods {}
+    v.on_key(.Enter, plain, .Quick(.PressPicked))
+    v.on_key(.Enter, ui.Mods { cmd: true }, .Quick(.Open))
+    v.on_key(.Escape, plain, .Quick(.Escape))
+    v.on_key(.Down, plain, .Quick(.Step(true)))
+    v.on_key(.Up, plain, .Quick(.Step(false)))
+    v.on_key(.Tab, plain, .Quick(.Step(true)))
+    v.on_key(.Tab, ui.Mods { shift: true }, .Quick(.Step(false)))
+    v.rect("no ring", ui.Box { w: .Fixed { pt: 0.0 }, h: .Fixed { pt: 0.0 }, style: v.style(ui.Style { focus_for: v.scope_id().child("field") }) })
+}
+
+/// One answer. What stands in its second line is what tells it from others of the same name.
+priv fn quick_line(mut v: ui.View<Msg>, a: App, i: u64, ink: Ink) {
+    let x: view Answer = a.bar.answers[i]
+    let picked = i == a.bar.pick
+    let wide = QUICK_SIZE.w - 2.0 * QUICK_PAD
+    let room = wide - QUICK_ART.w - 22.0 - ROW_END
+    v.stack_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: QUICK_LINE }, style: v.style(ui.Style { bg: if picked { .Some(ink.ash) } else { .None }, radius: ROUND, clip_children: true }) }) { mut v =>
+        v.on_click(.Quick(.Press(i)))
+        v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.on_input { move e => match e.kind { .Move if !picked => .Send(.Quick(.Point(i))), _ => .Pass } }
+        if picked { burning(mut v, "burning", (wide, QUICK_LINE), ROW_END, ink.burn) }
+        v.row("all", ui.Box { h: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.stack("art", ui.Box { w: .Fixed { pt: QUICK_ART.w }, h: .Fixed { pt: QUICK_ART.h }, style: v.style(ui.Style { bg: .Some(ink.lifted), radius: 4.0, clip_children: true }) }) { mut v =>
+                if a.bar.pictures.image(x.title.poster) is .Some(id) {
+                    let shape = a.bar.pictures.shape(x.title.poster)
+                    // The sign of a channel is wide, and stays whole.
+                    let h = if shape > 0.9 { QUICK_ART.w / shape } else { QUICK_ART.h }
+                    v.col("middle", ui.Box { h: .Fill, justify: .Center }) { mut v => v.image_styled("image", ui.Size { w: QUICK_ART.w, h }, id, v.style(ui.Style { fade_enter: true })) }
+                } else { v.row("sign", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => symbol(mut v, "symbol", if x.title.kind is .Series { .Shows } else if x.title.kind.is_live() { .Live } else { .Films }, ink.faint) } }
+            }
+            v.col("words", ui.Box { w: .Fixed { pt: room }, gap: 2.0 }) { mut v =>
+                line(mut v, "name", x.name(), (font(14.0, ui.FACE_MEDIUM), ink.text), room)
+                v.row("under", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let used: f32 = 0.0
+                    if x.begun is .Some(w) && w.length > 0.0 { progress(mut v, "far", 44.0, w.position / w.length, (ink.bright, if picked { ink.soft } else { ink.faint })); used = 52.0 }
+                    line(mut v, "about", x.words(a.today), (SMALL, if picked { ink.text } else { ink.soft }), room - used)
+                }
+            }
+        }
+    }
+}
+
+/// An episode goes by its own name, and its show stands under it.
+pub fn Answer.name(x: Answer) -> str { match x.episode { .Some(e) if !e.name.is_empty() => e.name.clone(), _ => x.title.name.clone() } }
+
+/// What Return does to it.
+pub fn Answer.verb(x: Answer) -> str { if x.next is .Some(o) && !o.plays() { "Open" } else if x.next is .Some(_) || x.begun is .Some(_) { "Go on" } else { "Play" } }
+
+/// "38 min left  ·  2008", "Breaking Bad  ·  S5 E14", or "With Bryan Cranston  ·  2008".
+pub fn Answer.words(x: Answer, today: str) -> str {
+    let parts: Vec<str> = []
+    if x.next is .Some(o) { parts.push(going_words(o, today)) } else if x.begun is .Some(w) { parts.push(left_words(w.length - w.position)) }
+    if x.episode is .Some(e) {
+        if !e.name.is_empty() { parts.push(x.title.name.clone()) }
+        parts.push("S${e.season} E${e.number}")
+        if e.released.len() >= 4 { parts.push(e.released[..4].clone()) }
+    } else {
+        if !x.person.is_empty() { parts.push("With ${x.person}") }
+        let known = about(x.title)
+        parts.push(if known.is_empty() { if x.title.kind is .Series { "Show" } else if x.title.kind.is_live() { "Live" } else { "Film" } } else { known })
+    }
+    std.text.join(parts, AND)
+}
+
+/// What stands where nothing was found, or nothing is asked for yet.
+priv fn quick_words(mut v: ui.View<Msg>, a: App, ink: Ink) {
+    let typed = a.bar.typed.value.trim()
+    let (title, detail) = if typed.is_empty() { ("What do you want to watch?", "Type the name of a film, a show or an episode, a year, or who is in it.") }
+        else if a.bar.is_asking() { ("Looking…", "") }
+        else if a.manifests.is_empty() { ("Nothing to look in yet", "No add-on with titles answers. Settings have a list of them.") }
+        else { ("Nothing found for “$typed”", "Try fewer words, or another way to write it.") }
+    v.col("words", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+        line(mut v, "title", title, (HEADING, ink.text), QUICK_SIZE.w - 80.0)
+        if !detail.is_empty() { line(mut v, "detail", detail, (BODY, ink.soft), QUICK_SIZE.w - 80.0) }
+    }
+}
+
+/// Whether an add-on may still know more.
+pub fn Bar.is_asking(b: Bar) -> bool { b.ask_at is .Some(_) || b.asked.any({ r => r.load == .Waiting }) }
+
+priv fn quick_foot(mut v: ui.View<Msg>, a: App, ink: Ink) {
+    v.rect("foot line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(ink.line) }) })
+    v.row("foot", ui.Box { h: .Fixed { pt: QUICK_FOOT - 1.0 }, gap: 18.0, align: .Center, pad: ui.Insets { left: 20.0, right: 14.0 } }) { mut v =>
+        let more = a.bar.answers.len().saturating_sub(a.bar.from + QUICK_LINES)
+        let said = if !a.bar.said.is_empty() { a.bar.said.clone() } else if a.bar.answers.is_empty() { "" } else if a.bar.typed.value.trim().is_empty() { "Go on watching" } else if a.bar.is_asking() { "Asking your add-ons…" } else if more > 0 { "$more more below" } else { "" }
+        v.text("said", said, v.style(ui.Style { color: .Some(ink.faint), font: SMALL }))
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if a.bar.pick < a.bar.answers.len() {
+            hint(mut v, 0, ("Open page", with_command("↵")), ink)
+            hint(mut v, 1, (a.bar.answers[a.bar.pick].verb(), "↵"), ink)
+        }
+    }
+}
+
+// ---- in Settings
+
+/// Where the keys are taken.
+pub const KEYS_FIELD: ui.Id = ui.key("root").child("window").child("page").child("settings").child("page").child("quick").child("rows").child("keys").child("record")
+
+pub fn draw_quick_settings(a: App, mut v: ui.View<Msg>, wide: f32) {
+    let (ink, q) = (a.ink(), a.settings.quick.clone())
+    group(mut v, "quick", "Quick search", ink) { mut v =>
+        action_row(mut v, "on", ("Search from any app", "Press a key anywhere, type what you want to watch, and Return plays it. Bloodstream then stays ready when you close its window."), (wide, 40.0), ink) { mut v => switch(mut v, "switch", "Search from any app", q.on, ink, .Quick(.Switch)) }
+        if q.on {
+            divider(mut v, "1", ink)
+            let label = if a.bar.listens { "Press the keys…" } else { q.shortcut.words() }
+            let detail = if !a.bar.trouble.is_empty() { a.bar.trouble.clone() } else if a.bar.listens { "Escape keeps the ones you have." } else { "Press the button to choose others." }
+            action_row(mut v, "keys", ("Keys", detail), (wide, button_width(mut v, label, false)), ink) { mut v =>
+                button(mut v, "record", .None, label, .Plain, ink, .Quick(.Listen))
+                if a.bar.listens { v.on_input { move e => keys_reply(e) } }
+            }
+            divider(mut v, "2", ink)
+            action_row(mut v, "sign", ("Show in the menu bar", ""), (wide, 40.0), ink) { mut v => switch(mut v, "switch", "Show in the menu bar", q.in_bar, ink, .Quick(.SwitchSign)) }
+            divider(mut v, "3", ink)
+            action_row(mut v, "login", ("Open at login", "Without a window, so that the search is ready."), (wide, 40.0), ink) { mut v => switch(mut v, "switch", "Open at login", q.at_login, ink, .Quick(.SwitchLogin)) }
+        }
+    }
+}
+
+/// What was pressed while Settings wait for keys.
+priv fn keys_reply(e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Key { key: .Escape, .. } if e.mods == ui.Mods {} => .Send(.Quick(.Unlisten))
+        .Key { key, repeat } => if repeat { .Take } else if key_name(key) is .Some(name) { .Send(.Quick(.Take(bloodstream.core.Shortcut { key: name, command: e.mods.cmd, option: e.mods.opt, control: e.mods.ctrl, shift: e.mods.shift }))) } else { .Take }
+        .Text { text } => .Send(.Quick(.Take(bloodstream.core.Shortcut { key: std.text.lower(text), command: false, option: e.mods.opt, control: false, shift: false })))
+        _ => .Pass
+    }
+}
+
+/// The name of a key in the settings, or nothing for one that will not do.
+fn key_name(k: ui.KeyIn) -> Option<str> {
+    match k {
+        .Space => .Some("space"), .Enter => .Some("enter"), .Tab => .Some("tab"), .Backspace => .Some("backspace"), .Delete => .Some("delete")
+        .Left => .Some("left"), .Right => .Some("right"), .Up => .Some("up"), .Down => .Some("down"), .Home => .Some("home"), .End => .Some("end")
+        .F { n } => .Some("f$n")
+        .Char { ch } => if ch > 32 && ch < 0xF700 { .Some(std.text.lower(std.text.from_scalar(ch))) } else { .None }
+        _ => .None
+    }
+}

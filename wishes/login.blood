@@ -1,0 +1,35 @@
+/// Has macOS open Bloodstream when somebody logs in. macOS keeps the list, shows it in System Settings, and has the last word.
+namespace bloodstream.wishes
+
+@target(os: "macos")
+pub shareable extern service Logins {
+    @objc_class("SMAppService") priv fn c_app() -> mackit.base.Ref
+    @objc("mainAppService") priv fn me(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("registerAndReturnError:") priv fn add(me: mackit.base.Ref, error: Option<mackit.base.Ref>) -> u8
+    @objc("unregisterAndReturnError:") priv fn drop(me: mackit.base.Ref, error: Option<mackit.base.Ref>) -> u8
+    @objc("status") priv fn status(me: mackit.base.Ref) -> i64
+}
+
+/// What macOS will do: open it, or first ask the person in System Settings, or not.
+@derive(Copy, Eq, Show)
+pub enum Opens { No, Yes, Asks }
+
+/// Asks for it, or takes it back, and says what comes of that.
+pub fn open_at_login(on: bool) -> Opens needs { mackit.base.Cf, Logins } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let me = Logins.me(Logins.c_app())
+    // Whether it worked, the status says, also when it was so before.
+    let _ = if on { Logins.add(me, .None) } else { Logins.drop(me, .None) }
+    opens_now(Logins.status(me))
+}
+
+/// What the list says now. Somebody may have changed it there.
+pub fn opens_at_login() -> Opens needs { mackit.base.Cf, Logins } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    opens_now(Logins.status(Logins.me(Logins.c_app())))
+}
+
+/// `SMAppServiceStatusEnabled` and `SMAppServiceStatusRequiresApproval`.
+priv fn opens_now(status: i64) -> Opens { match status { 1 => .Yes, 2 => .Asks, _ => .No } }

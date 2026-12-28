@@ -1,0 +1,99 @@
+/// Languages as files, add-ons and playlists write them: "fa", "per", "fas", "fa-IR", "Farsi" and "Persian (SDH)" are all one. Every other part
+/// asks here, so that what was chosen in one place is found in the other.
+namespace bloodstream.media
+
+/// Each with its codes, the one with two letters first, then its name, and then what else it is called.
+priv const LANGUAGES: [(str, str, str); 53] = [
+    ("en eng", "English", ""), ("fr fre fra", "French", "français francais"), ("de ger deu", "German", "deutsch"), ("es spa", "Spanish", "español espanol castellano")
+    ("it ita", "Italian", "italiano"), ("pt por pob pb", "Portuguese", "português portugues"), ("nl dut nld", "Dutch", "nederlands"), ("sv swe", "Swedish", "svenska")
+    ("no nor nb nob nn nno", "Norwegian", "norsk"), ("da dan", "Danish", "dansk"), ("fi fin", "Finnish", "suomi"), ("is ice isl", "Icelandic", "")
+    ("pl pol", "Polish", "polski"), ("ru rus", "Russian", "русский"), ("uk ukr", "Ukrainian", ""), ("cs cze ces", "Czech", ""), ("sk slo slk", "Slovak", "")
+    ("hu hun", "Hungarian", "magyar"), ("ro rum ron", "Romanian", ""), ("el gre ell", "Greek", ""), ("tr tur", "Turkish", "türkçe turkce"), ("ar ara", "Arabic", "العربية")
+    ("he heb iw", "Hebrew", ""), ("hi hin", "Hindi", ""), ("ja jpn", "Japanese", "日本語"), ("ko kor", "Korean", "한국어"), ("zh chi zho zht zhs chs", "Chinese", "mandarin 中文")
+    ("th tha", "Thai", ""), ("vi vie", "Vietnamese", ""), ("id ind", "Indonesian", ""), ("ms may msa", "Malay", ""), ("fa per fas prs", "Persian", "farsi فارسی")
+    ("bg bul", "Bulgarian", ""), ("hr hrv", "Croatian", ""), ("sr srp", "Serbian", ""), ("sl slv", "Slovenian", ""), ("et est", "Estonian", "")
+    ("lv lav", "Latvian", ""), ("lt lit", "Lithuanian", ""), ("ca cat", "Catalan", ""), ("eu baq eus", "Basque", ""), ("gl glg", "Galician", "")
+    ("bn ben", "Bengali", ""), ("ta tam", "Tamil", ""), ("te tel", "Telugu", ""), ("ur urd", "Urdu", ""), ("tl tgl fil", "Filipino", "tagalog")
+    ("sq alb sqi", "Albanian", ""), ("mk mac mkd", "Macedonian", ""), ("bs bos", "Bosnian", ""), ("ka geo kat", "Georgian", ""), ("hy arm hye", "Armenian", "")
+    ("ku kur ckb", "Kurdish", "")
+]
+
+/// Those that few films have, by their code alone.
+priv const RARE: [(str, str); 4] = [("la lat", "Latin"), ("ga gle", "Irish"), ("cy wel cym", "Welsh"), ("af afr", "Afrikaans")]
+
+/// Whether both say the same language. Two that nobody knows are never the same, but words that are the same letter for letter are, such as
+/// "English + Farsi" for subtitles that have both.
+pub fn same_language(a: str, b: str) -> bool {
+    let (x, y) = (short_language(a), short_language(b))
+    if !x.is_empty() || !y.is_empty() { return x == y }
+    let (p, q) = (std.text.lower(a.trim()), std.text.lower(b.trim()))
+    p == q && p.contains(" ")
+}
+
+/// The language of a track from what is said of it. Some have no code, or one that is none, as "sp", and are only called "Spanish".
+pub fn track_language(said: str, name: str) -> str {
+    let short = short_language(said)
+    let known = LANGUAGES.any({ l => has_word(l.0, short) }) || RARE.any({ l => has_word(l.0, short) })
+    let named = if known { [] } else { named_in(std.text.lower(name)) }
+    if named.len() == 1 { named[0].clone() } else { said.clone() }
+}
+
+/// Whether `said` is that language, or names it among others: "English + Farsi" has Persian in it.
+pub fn has_language(said: str, language: str) -> bool { same_language(said, language) || named_in(std.text.lower(said)).contains(short_language(language)) }
+
+/// "en" for "eng", "en-US" or "English (SDH)", as add-ons and Whisper write languages. "" for one that nobody says, and for words that name
+/// several.
+pub fn short_language(said: str) -> str {
+    let low = std.text.lower(said.trim())
+    let code = low.replace("_", "-").split("-")[0].trim().clone()
+    if code == "und" || code == "unk" || code == "mul" || code == "zxx" || code == "mis" { return "" }
+    if code == "spl" || code == "ea" { return "es" }
+    for (codes, name, others) in LANGUAGES { if has_word(codes, code) { return first_word(codes) } }
+    for (codes, _name) in RARE { if has_word(codes, code) { return first_word(codes) } }
+    let named = named_in(low)
+    if named.len() == 1 { return named[0].clone() }
+    // Another code, that there is no name for here.
+    if named.is_empty() && code.len() <= 3 && !low.contains(" ") { code } else { "" }
+}
+
+/// The languages that are named in full in `low`, by their short codes, each once.
+priv fn named_in(low: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in std.text.split_whitespace(parted(low)) {
+        for (codes, name, others) in LANGUAGES {
+            let short = first_word(codes)
+            if (std.text.lower(name) == word || has_word(others, word)) && !out.contains(short) { out.push(short) }
+        }
+    }
+    out
+}
+
+/// With a space for whatever stands between words: "(english+farsi)".
+priv fn parted(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() { if c < 128 && !(c >= 'a' && c <= 'z') { out.push(" ") } else { out.push_char(c) } }
+    out
+}
+
+priv fn first_word(s: str) -> str { s.split(" ")[0].clone() }
+priv fn has_word(all: str, word: str) -> bool { !word.is_empty() && all.split(" ").any({ w => w == word }) }
+
+/// "English" for "eng", "en" or "en-US": languages by their names, since nobody should have to know the codes. Words that say more than a
+/// language stay as they are.
+pub fn language_name(said: str) -> str {
+    let low = std.text.lower(said.trim())
+    match low {
+        "pt-br" | "pob" | "pb" => return "Portuguese (Brazil)"
+        "es-419" | "es-mx" | "es-la" | "spl" | "ea" => return "Spanish (Latin America)"
+        "zh-tw" | "zh-hant" | "zht" => return "Chinese (Traditional)"
+        "zh-cn" | "zh-hans" | "zhs" | "chs" => return "Chinese (Simplified)"
+        "fr-ca" => return "French (Canada)"
+        "" | "und" | "unk" | "mul" | "zxx" | "mis" => return "Unknown language"
+        _ => {}
+    }
+    if low.contains(" ") || low.contains("+") { return said.trim().clone() }
+    let short = short_language(low)
+    for (codes, name, _others) in LANGUAGES { if has_word(codes, short) { return name.clone() } }
+    for (codes, name) in RARE { if has_word(codes, short) { return name.clone() } }
+    if low.len() > 8 { said.trim().clone() } else { "Language “${said.trim()}”" }
+}

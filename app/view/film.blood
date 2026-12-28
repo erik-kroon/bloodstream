@@ -276,34 +276,59 @@ priv fn draw_stalled(a: App, mut v: ui.View<Msg>) {
 /// line is there at once and gone at once, and all of them stand where the controls do not reach, so that they stay when those come.
 priv fn draw_said(a: App, w: Watching, mut v: ui.View<Msg>) {
     let drawn = a.drawn_now() is .Some(_)
-    if w.said.is_empty() && !drawn { return }
+    let two = w.under != .Off
+    if w.said.is_empty() && w.under_said.is_empty() && !drawn { return }
     let size = said_size(a.width, a.height) * a.settings.letters.scale().to_f32()
     let lift = std.num.max(a.height * 0.07, CONTROLS_TOP)
-    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16 })
-    let words = v.style(ui.Style { color: .Some(CINEMA.text), font: font(size, ui.FACE_SEMIBOLD) })
-    let room = ui.Insets.xy(size * 0.34, size * 0.04)
     // Beside an open menu when there is room for them there, or else at the top, where nothing covers them. The card at the end of an
     // episode is in the same place.
     let menu = if a.up_next() is .Some(_) { CARD_W } else { menu_width(a, w) }
-    let beside = menu > 0.0 && a.width - menu - 2.0 * SIDE >= 460.0
+    let beside = menu > 0.0 && a.is_beside(menu)
     let above = menu > 0.0 && !beside
     let right = if beside { menu + SIDE + 20.0 } else { 40.0 }
     if drawn {
         // Those of a disc stay where they are, as long as nothing lies over them.
         let free = if beside { right } else { 0.0 }
         draw_prints(a, a.width, a.height, Floor { room: Spread { x: 0.0, y: if above { 72.0 } else { 0.0 }, w: a.width - free, h: a.height - (if above { 72.0 } else { 0.0 }) - CONTROLS_TOP }, above }, mut v)
-        return
     }
-    v.col("said", ui.Box { h: .Fill, align: .Center, justify: if above { .Start } else { .End }, gap: size * 0.1, pad: ui.Insets { left: 40.0, top: if above { 72.0 } else { 0.0 }, right, bottom: if above { 0.0 } else { lift } } }) { mut v =>
-        // Line by line, each on its own shade, and without a list of lines for every frame.
-        let s = folded(mut v, w.said, font(size, ui.FACE_SEMIBOLD), a.width - 40.0 - right - 2.0 * room.left)
-        loop (from: u64 = 0, i: u64 = 0) {
-            let end = (try s.find_from("\n", from)).ok() ?? s.len()
-            let piece: view str = s[from..end]
-            if !piece.trim().is_empty() { v.row_ix(i, ui.Box { w: .Hug, pad: room, style: shade }) { mut v => v.text("words", piece, words) } }
-            if end >= s.len() { break }
-            continue(end + 1, i + 1)
-        }
+    // Where pictures are is not known on every computer, so what goes with them has the top of the film to itself.
+    let high = above || a.has_pictures_on()
+    v.col("said", ui.Box { h: .Fill, align: .Center, justify: if high { .Start } else { .End }, gap: size * 0.1, pad: ui.Insets { left: 40.0, top: if high { 72.0 } else { 0.0 }, right, bottom: if high { 0.0 } else { lift } } }) { mut v =>
+        let room = a.width - 40.0 - right
+        said_lines(mut v, w.said, (size, CINEMA.text), room)
+        if two { under_lines(mut v, w.under_said, size, room, !high) }
+    }
+}
+
+/// Whether there is room for what they say beside a menu this wide.
+fn App.is_beside(a: App, menu: f32) -> bool { a.width - menu - 2.0 * SIDE >= 460.0 }
+
+priv fn under_size(first: f32) -> f32 { std.num.max(first * 0.84, 10.0) }
+
+/// The second subtitles, a little smaller and quieter than the first. With `holds` their place is kept while they say nothing, so that the
+/// first do not go up and down with them.
+priv fn under_lines(mut v: ui.View<Msg>, said: str, size: f32, room: f32, holds: bool) {
+    let small = under_size(size)
+    if !said.is_empty() { v.col("under", ui.Box { w: .Hug, align: .Center, gap: small * 0.1 }) { mut v => said_lines(mut v, said, (small, CINEMA.soft), room) } } else if holds { v.spacer("under", .Fixed { pt: 1.0 }, .Fixed { pt: said_line(small) }) }
+}
+
+/// How high one line is, its shade and all. It is the same in every script, or the lines above would go up and down with what is said.
+priv fn said_line(size: f32) -> f32 { size * 1.48 }
+
+/// Line by line, each on its own shade, and without a list of lines for every frame.
+priv fn said_lines(mut v: ui.View<Msg>, said: str, how: (f32, ui.Color), room: f32) {
+    if said.is_empty() { return }
+    let (size, color) = how
+    let shade = v.style(ui.Style { bg: .Some(CINEMA.back.with_alpha(0.6)), radius: size * 0.16 })
+    let words = v.style(ui.Style { color: .Some(color), font: font(size, ui.FACE_SEMIBOLD) })
+    let pad = ui.Insets.xy(size * 0.34, size * 0.04)
+    let s = folded(mut v, said, font(size, ui.FACE_SEMIBOLD), room - 2.0 * pad.left)
+    loop (from: u64 = 0, i: u64 = 0) {
+        let end = (try s.find_from("\n", from)).ok() ?? s.len()
+        let piece: view str = s[from..end]
+        if !piece.trim().is_empty() { v.row_ix(i, ui.Box { w: .Hug, h: .Fixed { pt: said_line(size) }, align: .Center, pad, style: shade }) { mut v => v.text("words", piece, words) } }
+        if end >= s.len() { break }
+        continue(end + 1, i + 1)
     }
 }
 
@@ -366,7 +391,10 @@ priv fn said_size(width: f32, height: f32) -> f32 { std.num.clamp(std.num.min(he
 pub const FILM_PAGES: [(u32, Section); 5] = [(44, .Settings), (49, .Home), (50, .Films), (51, .Shows), (52, .Library)]
 
 /// The key that opens a menu closes it too.
-priv const MENU_KEYS: [(u32, Menu); 4] = [(99, .Captions), (116, .Cast), (113, .Quality), (115, .Sources)]
+priv const MENU_KEYS: [(u32, Menu); 5] = [(99, .Captions), (99, .Under), (116, .Cast), (113, .Quality), (115, .Sources)]
+
+/// [ and ] with Shift, and what a keyboard makes of that.
+priv const SHIFTED: [(u32, f64); 4] = [('[', -0.25), (']', 0.25), ('{', -0.25), ('}', 0.25)]
 
 /// Every control has a key: see `docs/ux.md`. Escape goes back one step.
 priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
@@ -388,6 +416,8 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Right, shift, .Skip(60.0))
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
     if w.captions != .Off { v.key(.Char { ch: '[' }, plain, .ShiftWords(-0.25)); v.key(.Char { ch: ']' }, plain, .ShiftWords(0.25)) }
+    // With Shift, those under them. Then the keys of some keyboards write braces.
+    if w.under != .Off { for (ch, by) in SHIFTED { v.key(.Char { ch }, shift, .ShiftUnder(by)); if ch >= '{' { v.key(.Char { ch }, plain, .ShiftUnder(by)) } } }
     v.key(.Left, ui.Mods { opt: true }, .Chapter(false))
     v.key(.Right, ui.Mods { opt: true }, .Chapter(true))
     // There is one offer at a time at most, and Return takes it.
@@ -412,6 +442,7 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 
 /// A menu closes first, then full screen, and then the film. A window that filled the screen before the film began stays as it was.
 priv fn escape(a: App, w: Watching) -> Msg {
+    if w.menu == .Under { return .OpenMenu(.Captions) }
     if w.menu != .Closed { return .OpenMenu(w.menu) }
     if w.stage is .Over { return .CloseFilm }
     if a.full_for_film { .Full } else { .CloseFilm }
@@ -422,6 +453,7 @@ priv fn captions_switch(a: App, w: Watching) -> Msg {
     if w.captions != .Off { return .PickCaptions(.Off) }
     let want = { let kept = a.wants_captions(); if kept.is_empty() { a.settings.subtitles.clone() } else { kept } }
     if a.captions_in(want) is .Some(which) { return .PickCaptions(which) }
+    if w.heard_in(want) is .Some(which) { return .PickCaptions(which) }
     let inside: Vec<bloodstream.relay.Choice> = if w.playable is .Some(p) { [c.clone() for c in p.captions if !is_forced(c) && !(c.pictures && a.is_casting())] } else { [] }
     for c in inside { if !c.pictures { return .PickCaptions(.Inside(c.number)) } }
     if !w.offered.is_empty() { return .PickCaptions(.Outside(0)) }

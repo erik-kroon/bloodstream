@@ -36,10 +36,12 @@ pub fn App.floats(a: App) -> bool { a.float.on && a.is_watching() && (a.watch[0]
 pub fn App.is_shut(a: App) -> bool { a.float.shut && a.floats() }
 
 /// The large window goes. One that fills the screen goes back first, since macOS keeps the empty space of one that vanishes there.
-pub fn App.hides_pages(a: App) -> bool { a.is_shut() && !a.whole }
+pub fn App.hides_pages(a: App) -> bool { (a.is_shut() || a.bar.away) && !a.whole }
 
-/// Closes the large window. A film that floats plays on in its own, and the pages wait as they are. Without one this is the end.
+/// Closes the large window. A film that floats plays on in its own, and the pages wait as they are. Without one this is the end, unless
+/// Bloodstream can be called back by the quick search. Then only a film in the window ends.
 pub fn App.close_pages(mut a: App) {
+    if !a.floats() && a.stays() { a.close_film(); a.go_away(); return }
     if !a.floats() || a.float.shut { a.orders.push(.Quit); return }
     a.float.shut = true
     a.fill_screen(false)
@@ -48,6 +50,7 @@ pub fn App.close_pages(mut a: App) {
 /// The large window is wanted: from wherever it is, to the front.
 pub fn App.show_pages(mut a: App) {
     a.float.shut = false
+    a.bar.away = false
     a.orders.push(.Forward)
 }
 
@@ -269,6 +272,8 @@ pub fn App.open_with(mut a: App, source: bloodstream.core.Source, sound: Option<
     a.watch[0].last_lines = []
     // Another file numbers its tracks in its own way, so they are chosen anew.
     if a.watch[0].captions is .Inside(_) { a.watch[0].captions = .Off; a.watch[0].said = "" }
+    if a.watch[0].under is .Inside(_) { a.watch[0].under = .Off; a.watch[0].under_said = "" }
+    a.take_own(source.captions.clone())
     a.jobs.push(.Open { source: source.clone(), language: a.wants_sound(), sound, try_number: n })
 }
 
@@ -336,7 +341,7 @@ pub fn App.take_film(mut a: App, try_number: u64, file: u32, film: Result<bloods
             a.watch[0].stage = .Playing
             a.watch[0].stalled = true
             // The same source has the same subtitles, moved as they were.
-            if a.watch[0].source is .Some(s) && a.library.watch(a.watch[0].title.id, a.watch[0].video) is .Some(before) && before.source == s.key() { a.watch[0].shift = before.shift } else { a.watch[0].shift = 0.0 }
+            if a.watch[0].source is .Some(s) && a.library.watch(a.watch[0].title.id, a.watch[0].video) is .Some(before) && before.source == s.key() { a.watch[0].shift = before.shift; a.watch[0].under_shift = before.shift_under } else { a.watch[0].shift = 0.0; a.watch[0].under_shift = 0.0 }
             a.watch[0].time = start
             a.watch[0].noted = start
             a.watch[0].since = a.now
@@ -373,10 +378,10 @@ pub fn screen_app(s: bloodstream.core.Screen) -> str { match s { .Here => "Blood
 priv const CAPTIONS_EACH: u64 = 5
 
 /// Out of the subtitles that an add-on has, a few of each language, and those in the person's language first.
-pub fn App.few_captions(a: App, all: Vec<bloodstream.sources.Caption>) -> Vec<bloodstream.sources.Caption> {
-    let (mine, others): (Vec<bloodstream.sources.Caption>, Vec<bloodstream.sources.Caption>) = ([], [])
+pub fn App.few_captions(a: App, all: Vec<bloodstream.core.Caption>) -> Vec<bloodstream.core.Caption> {
+    let (mine, others): (Vec<bloodstream.core.Caption>, Vec<bloodstream.core.Caption>) = ([], [])
     for c in all {
-        if bloodstream.relay.same_language(c.language, a.settings.subtitles) { if mine.len() < CAPTIONS_EACH { mine.push(c.clone()) } } else if others.filter({ o => o.language == c.language }).len() < CAPTIONS_EACH { others.push(c.clone()) }
+        if bloodstream.media.same_language(c.language, a.settings.subtitles) { if mine.len() < CAPTIONS_EACH { mine.push(c.clone()) } } else if others.filter({ o => o.language == c.language }).len() < CAPTIONS_EACH { others.push(c.clone()) }
     }
     others.sort_by { x, y => language_name(x.language).cmp(language_name(y.language)) }
     mine.append_cloned(others)
@@ -394,18 +399,13 @@ pub fn App.wants_captions(a: App) -> str {
     let chosen = if a.is_watching() { a.library.captions(a.watch[0].title.id) } else { "" }
     if chosen.is_empty() { a.settings.subtitles.clone() } else if chosen == NO_CAPTIONS { "" } else { chosen }
 }
-priv const NO_CAPTIONS: str = "off"
+const NO_CAPTIONS: str = "off"
 
 /// Somebody chose the subtitles, or none. The episodes after this one begin the same way, and nothing that comes late changes it.
 pub fn App.keep_captions(mut a: App, which: Captions) {
     // What Bloodstream makes is for this film only, which has no others in that language.
     if !a.is_watching() || which is .Made(_) { return }
-    let language = match which {
-        .Off => NO_CAPTIONS.clone()
-        .Outside(i) => if i < a.watch[0].offered.len() { a.watch[0].offered[i].language.clone() } else { "" }
-        .Inside(n) => match a.watch[0].playable { .Some(p) => language_of(p.captions, n), .None => "" }
-        .Made(_) => ""
-    }
+    let language = if which == .Off { NO_CAPTIONS.clone() } else { a.watch[0].language_of_captions(which) }
     let title = a.watch[0].title.clone()
     a.library.keep_captions(title, language)
     // Off and on again brings back what they had.
@@ -419,24 +419,37 @@ fn language_of(all: [bloodstream.relay.Choice], number: u64) -> str {
     ""
 }
 
-/// Subtitles in the person's language: from inside the film, or else from an add-on.
+/// Subtitles in the person's language: from inside the film, or else from a file of their own. Then the second ones, if they want two.
 pub fn App.choose_captions(mut a: App) {
-    let want = a.wants_captions()
     // Until the film is open nobody knows what is inside.
     if !a.is_watching() || a.watch[0].playable is .None { return }
-    let .Some(which) = a.captions_in(want) else { return }
-    if a.watch[0].captions == .Off || a.gives_way(which) { a.pick_captions(which) }
+    let (now, menu) = (a.watch[0].captions, a.watch[0].menu)
+    match a.captions_in(a.wants_captions()) {
+        .Some(which) => if now == .Off || a.gives_way(which) || a.stands_in(now) { a.pick_captions(which) }
+        // Somebody who reads two languages reads the one that there is, until the other comes.
+        .None => if now == .Off && a.instead_of_first() is .Some(other) { a.pick_captions(other) }
+    }
+    a.choose_under()
+    // They come by themselves, and whoever has the menu open goes on in it.
+    a.watch[0].menu = menu
+}
+
+/// Whether `now` are only on because there were none in the first language.
+priv fn App.stands_in(a: App, now: Captions) -> bool {
+    let second = a.wants_under()
+    !second.is_empty() && bloodstream.media.has_language(a.watch[0].language_of_captions(now), second)
 }
 
 pub fn App.pick_captions(mut a: App, which: Captions) {
     if !a.is_watching() { return }
-    if which is .Outside(i) && i < a.watch[0].offered.len() { a.jobs.push(.CaptionFile { url: a.watch[0].offered[i].url.clone(), try_number: a.watch[0].try_number }) }
+    a.fetch_lines(which)
     a.watch[0].captions = which
     a.watch[0].lines = []
     a.watch[0].said = ""
     a.watch[0].menu = .Closed
     a.watch[0].making = Making {}
     if which is .Made(_) { a.make_captions() }
+    a.settle_under()
     a.change_words_there(false)
 }
 
@@ -482,10 +495,10 @@ pub fn App.keep_place(mut a: App) {
 pub fn App.note_place(mut a: App) {
     if !a.is_watching() || a.watch[0].length <= 0.0 { return }
     let title = a.watch[0].title.clone()
-    let (source, shift) = (match a.watch[0].source { .Some(s) => s.key(), .None => "" }, a.watch[0].shift)
+    let (source, shift) = (match a.watch[0].source { .Some(s) => s.key(), .None => "" }, (a.watch[0].shift, a.watch[0].under_shift))
     // One that was only opened does not take the place of one that played.
-    if !a.watch[0].ran && a.watch[0].stage is .Playing && a.library.watch(title.id, a.watch[0].video) is .Some(before) && !before.source.is_empty() { source = before.source.clone(); shift = before.shift }
-    let place = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), position: a.watch[0].time, length: a.watch[0].length, finished: a.is_over(), at: a.wall, shift, source }
+    if !a.watch[0].ran && a.watch[0].stage is .Playing && a.library.watch(title.id, a.watch[0].video) is .Some(before) && !before.source.is_empty() { source = before.source.clone(); shift = (before.shift, before.shift_under) }
+    let place = bloodstream.core.Watch { video: a.watch[0].video.clone(), label: a.watch[0].label.clone(), position: a.watch[0].time, length: a.watch[0].length, finished: a.is_over(), at: a.wall, shift: shift.0, shift_under: shift.1, source }
     a.library.note(title, place)
     a.save_library()
 }
@@ -593,7 +606,7 @@ pub fn App.fill_screen(mut a: App, on: bool) { a.full = on; a.full_for_film = on
 /// Closes the film for good, with no other after it. A window that filled the screen for it goes back, and when the film was all there
 /// was, the app ends with it.
 pub fn App.close_film(mut a: App) {
-    if a.is_shut() { a.orders.push(.Quit) }
+    if a.is_shut() { if a.stays() { a.go_away() } else { a.orders.push(.Quit) } }
     a.stop_watching()
     a.remember()
     a.coming = []

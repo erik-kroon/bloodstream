@@ -25,6 +25,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if !a.notice.is_empty() { draw_notice(a, mut v) }
     }
     if !a.shows_film() { page_keys(a, mut v) }
+    // The key that calls the quick search from any app comes to this window, also while nobody sees it.
+    v.key(.Hotkey { id: CALL }, ui.Mods {}, .Quick(.Call))
 }
 
 /// The keys of every page. What is typed goes to the search field, which has the focus: see `search_field`.

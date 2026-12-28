@@ -19,6 +19,10 @@ pub enum Wish {
     Pages
     /// The whole app shall end, and not just a window.
     Quit
+    /// The bar of the quick search, from the sign in the menu bar.
+    Find
+    /// macOS is through with opening the app. It did so `quietly` when somebody logged in, and did not open it by hand.
+    Opened { quietly: bool }
 }
 
 @target(os: "macos")
@@ -60,6 +64,12 @@ pub shareable extern service Desk {
     @objc("sharedAppleEventManager") priv fn events(c: mackit.base.Ref) -> mackit.base.Ref
     @objc("setEventHandler:andSelector:forEventClass:andEventID:") priv fn answer(events: mackit.base.Ref, who: mackit.base.Ref, what: mackit.base.Ref, class: u32, id: u32)
     @objc("removeEventHandlerForEventClass:andEventID:") priv fn unanswer(events: mackit.base.Ref, class: u32, id: u32)
+    @objc("currentAppleEvent") priv fn event_now(events: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("paramDescriptorForKeyword:") priv fn part(event: mackit.base.Ref, key: u32) -> Option<mackit.base.Ref>
+    @objc("enumCodeValue") priv fn code(part: mackit.base.Ref) -> u32
+    @objc_class("NSNotificationCenter") priv fn c_center() -> mackit.base.Ref
+    @objc("defaultCenter") priv fn center(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("removeObserver:") priv fn deafen(center: mackit.base.Ref, who: mackit.base.Ref)
     priv fn ring(socket: i32, bytes: [u8], flags: i32) -> i64 = "send"
     @c_symbol("bloodstream_wishes_asked") priv fn work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> i64>
 }
@@ -68,12 +78,15 @@ pub shareable extern service Desk {
 pub bundle Native = { Desk, mackit.base.Cf, mackit.base.Runtime }
 
 /// What macOS sends for each wish, in the order of `WISHES`.
-priv const NAMES: [std.ffi.CStr; 11] = [c"play:", c"pause:", c"toggle:", c"forward:", c"back:", c"next:", c"before:", c"seek:", c"settings:", c"pages:", c"quit:"]
+priv const NAMES: [std.ffi.CStr; 13] = [c"play:", c"pause:", c"toggle:", c"forward:", c"back:", c"next:", c"before:", c"seek:", c"settings:", c"pages:", c"quit:", c"find:", c"opened:"]
 /// What macOS tells an app: `kCoreEventClass`, and in it `kAEReopenApplication` and `kAEQuitApplication`. The first comes with a click in
 /// the Dock, the second from the Dock's menu and at the end of the day.
 priv const CORE: u32 = 0x61657674
 priv const REOPEN: u32 = 0x72617070
 priv const LEAVE: u32 = 0x71756974
+/// What the first event says of how the app was opened: `keyAEPropData`, and `keyAELaunchedAsLogInItem` in it.
+priv const HOW: u32 = 0x70726474
+priv const LOGGED_IN: u32 = 0x6C676974
 /// How many wishes wait at most. Nobody has pressed so many before the app has had a turn.
 priv const ROOM: u64 = 16
 /// The step of the buttons in Control Center, in seconds, as in the player.
@@ -106,6 +119,7 @@ pub fn Ear.close(e: Ear) needs { Native } {
     defer mackit.base.Cf.pop(pool)
     for c in e.commands() { Desk.unhear(c, e.ear) }
     for id in [REOPEN, LEAVE] { Desk.unanswer(Desk.events(Desk.c_events()), CORE, id) }
+    Desk.deafen(Desk.center(Desk.c_center()), e.ear)
     mackit.base.Cf.release(e.ear)
 }
 
@@ -134,6 +148,16 @@ pub fn Ear.hear_app(e: Ear) needs { Native } {
     defer mackit.base.Cf.pop(pool)
     for (id, i) in [(REOPEN, 9u64), (LEAVE, 10)] { Desk.answer(Desk.events(Desk.c_events()), e.ear, mackit.base.Runtime.selector(NAMES[i]), CORE, id) }
 }
+
+/// From here on it hears when macOS is through with opening the app, which is before the window has had a turn.
+pub fn Ear.hear_opening(e: Ear) needs { Native } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    mackit.base.Runtime.hear(Desk.center(Desk.c_center()), e.ear, mackit.base.Runtime.selector(c"opened:"), mackit.base.pooled("NSApplicationDidFinishLaunchingNotification"), .None)
+}
+
+/// Whether `event`, the one that opened the app, says that somebody logged in.
+priv fn is_login(event: Option<mackit.base.Ref>) -> bool needs { Desk } { if event is .Some(e) && Desk.part(e, HOW) is .Some(p) { Desk.code(p) == LOGGED_IN } else { false } }
 
 /// Puts About and Settings where every app has them: at the top of its own menu. Quit, at its end, is for the app to do.
 pub fn Ear.fill_menu(e: Ear, name: str) needs { Native } {
@@ -169,7 +193,7 @@ pub fn Ear.take(e: Ear) -> Vec<Wish> needs { mackit.base.Cf, mackit.base.Runtime
 
 priv fn wish_of(which: u64, seconds: f64) -> Option<Wish> {
     let step = if seconds > 0.0 { seconds } else { STEP }
-    match which { 0 => .Some(.Play), 1 => .Some(.Pause), 2 => .Some(.Toggle), 3 => .Some(.Skip(step)), 4 => .Some(.Skip(-step)), 5 => .Some(.Next), 6 => .Some(.Before), 7 => .Some(.Seek(std.f64.max(seconds, 0.0))), 8 => .Some(.Settings), 9 => .Some(.Pages), 10 => .Some(.Quit), _ => .None }
+    match which { 0 => .Some(.Play), 1 => .Some(.Pause), 2 => .Some(.Toggle), 3 => .Some(.Skip(step)), 4 => .Some(.Skip(-step)), 5 => .Some(.Next), 6 => .Some(.Before), 7 => .Some(.Seek(std.f64.max(seconds, 0.0))), 8 => .Some(.Settings), 9 => .Some(.Pages), 10 => .Some(.Quit), 11 => .Some(.Find), 12 => .Some(.Opened { quietly: seconds > 0.0 }), _ => .None }
 }
 
 /// macOS asks for something. Says that it was heard.
@@ -180,7 +204,7 @@ pub fn on_asked(me: Option<mackit.base.Ref>, selector: Option<mackit.base.Ref>, 
     provide { Native } {
         for i in 0..NAMES.len() {
             if mackit.base.Runtime.selector(NAMES[i]) != what { continue }
-            let seconds = match event { .Some(e) if i == 3 || i == 4 => Desk.interval(e), .Some(e) if i == 7 => Desk.position(e), _ => 0.0 }
+            let seconds = match event { .Some(e) if i == 3 || i == 4 => Desk.interval(e), .Some(e) if i == 7 => Desk.position(e), _ if i == 12 => if is_login(Desk.event_now(Desk.events(Desk.c_events()))) { 1.0 } else { 0.0 }, _ => 0.0 }
             leave(ear, i, seconds)
         }
     }

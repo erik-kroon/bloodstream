@@ -5,9 +5,12 @@ namespace bloodstream
 /// What was asked for with a media key, a headset, in Control Center or in the menu, as if it had been pressed here.
 pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
     match w {
-        .Settings => { a.hear(if a.is_watching() { .FloatTo(.Settings) } else { .Go(.Settings) }); return }
+        .Settings => { if a.bar.away { a.show_pages() }; a.hear(if a.is_watching() { .FloatTo(.Settings) } else { .Go(.Settings) }); return }
         .Pages => { a.show_pages(); return }
         .Quit => { a.orders.push(.Quit); return }
+        .Find => { a.hear(.Quick(.Come)); return }
+        // As somebody logs in there is no window. Else it comes now.
+        .Opened { quietly } => { a.take_opening(quietly); return }
         _ => {}
     }
     if !a.is_watching() || !(a.watch[0].stage is .Playing | .Casting) { return }
@@ -22,7 +25,7 @@ pub fn App.grant_wish(mut a: App, w: bloodstream.wishes.Wish) {
         .Before => a.hear(.EpisodeBefore)
         .Loudness(level) => a.hear(.Volume(std.num.clamp(level, 0.0, 1.0).to_f32()))
         .Stop => a.hear(.CloseFilm)
-        .Settings | .Pages | .Quit => {}
+        .Settings | .Pages | .Quit | .Find | .Opened { .. } => {}
     }
 }
 

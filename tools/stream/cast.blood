@@ -85,11 +85,46 @@ fn play_address(url: str, log: Log) -> bool needs { std.sys.Stdio, bloodstream.p
     player.set_muted(true)
     player.set_volume(0.0)
     player.play()
-    let seen = try { let s = looks(mut player, from, log)?; every_size(mut player, log)?; s } catch { why => { player.close(); fail why } }
+    let seen = try { let s = looks(mut player, from, log)?; every_track(mut player, log)?; every_size(mut player, log)?; s } catch { why => { player.close(); fail why } }
     player.close()
     log.say("in short: the first picture after ${tenths_ms(seen.0)} s, playing after ${tenths_ms(seen.1)} s")
     seen.2
 }
+
+/// Takes the film through each sound that is inside the address, and then through each of its subtitles, as their menu does. It says what the
+/// subtitles say in the next seconds.
+priv fn every_track(mut player: bloodstream.player.Player, log: Log) needs { std.sys.Stdio, bloodstream.player.Native } fails { Stop } {
+    let all = bloodstream.player.Found {}
+    let until = std.perf.now_ns() + 3_000_000_000
+    while all.sounds.is_empty() && all.words.is_empty() && std.perf.now_ns() < until { player.tend(); if player.found() is .Some(some) { all = some; break }; bloodstream.player.idle(0.05) }
+    for t in all.sounds { log.say("a sound inside: ${track_words(t)}") }
+    for t in all.words { log.say("subtitles inside: ${track_words(t)}") }
+    if all.sounds.len() > 1 { log.say("number ${all.sound + 1} is the usual sound") }
+    for i in 0..all.sounds.len() {
+        if all.sounds.len() < 2 { break }
+        player.take(bloodstream.player.Tracks { sound: .Some(all.sounds[i].place) })
+        let _on = sees(mut player, player.time(), "with sound ${i + 1}", log)?
+        if !player.hears() { fail Stop { why: "sound ${i + 1} is none that macOS plays" } }
+    }
+    for i in 0..all.words.len() {
+        player.take(bloodstream.player.Tracks { words: .Some(all.words[i].place) })
+        let (heard, until): (Vec<str>, u64) = ([], std.perf.now_ns() + WORDS_NS)
+        while std.perf.now_ns() < until {
+            bloodstream.player.idle(0.05)
+            player.tend()
+            let _ = player.picture()
+            let (now, _under) = player.said()
+            if !now.is_empty() && (heard.is_empty() || heard[heard.len() - 1] != now) { heard.push(now) }
+        }
+        log.say("subtitles ${i + 1} say: ${std.text.join(heard, " / ")}")
+    }
+    if !all.words.is_empty() { player.take(bloodstream.player.Tracks {}) }
+}
+
+priv fn track_words(t: bloodstream.player.Track) -> str { "language “${t.language}”, name “${t.name}”${if t.forced { ", forced" } else { "" }}${if t.described { ", describes the picture" } else { "" }}" }
+
+/// So long one listens to what subtitles say.
+priv const WORDS_NS: u64 = 5_000_000_000
 
 /// Takes the film through each size of the picture that is inside the address, the smallest first, as the menu of qualities does. An address
 /// with only one is left as it is.

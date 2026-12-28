@@ -13,15 +13,23 @@ pub fn App.captions_in(a: App, want: str) -> Option<Captions> {
     let text = w.text_in(want, false)
     if a.is_casting() { return text }
     let all: Vec<bloodstream.relay.Choice> = match w.playable { .Some(p) => p.captions.clone(), .None => [] }
-    let drawn: Option<Captions> = match all.find_index({ c => c.pictures && !is_forced(c) && bloodstream.relay.same_language(c.language, want) }) { .Some(i) => .Some(.Inside(all[i].number)), .None => .None }
-    if drawn is .Some(_) && (text is .None || a.library.likes_pictures(w.title.id)) { drawn } else { text }
+    let drawn: Option<Captions> = match all.find_index({ c => c.pictures && !is_forced(c) && bloodstream.media.same_language(c.language, want) }) { .Some(i) => .Some(.Inside(all[i].number)), .None => .None }
+    if drawn is .Some(_) && (text is .None || a.library.likes_pictures(w.title.id)) { return drawn }
+    // Words can be wrong in what a computer heard, so that comes on only for whoever chose it for this title.
+    if text is .None && !a.library.captions(w.title.id).is_empty() { w.heard_in(want) } else { text }
+}
+
+/// Those that macOS writes down by listening, in the language `want`.
+pub fn Watching.heard_in(w: Watching, want: str) -> Option<Captions> {
+    if w.playable is .Some(p) { for c in p.captions { if c.kind == BY_LISTENING && bloodstream.media.same_language(c.language, want) { return .Some(.Inside(c.number)) } } }
+    .None
 }
 
 /// Those that are text, in the language `want`, and only the forced ones or only the others.
 priv fn Watching.text_in(w: Watching, want: str, forced: bool) -> Option<Captions> {
-    if w.playable is .Some(p) { for c in p.captions { if !c.pictures && is_forced(c) == forced && bloodstream.relay.same_language(c.language, want) { return .Some(.Inside(c.number)) } } }
+    if w.playable is .Some(p) { for c in p.captions { if !c.pictures && is_forced(c) == forced && c.kind != BY_LISTENING && bloodstream.media.same_language(c.language, want) { return .Some(.Inside(c.number)) } } }
     if forced { return .None }
-    if w.offered.find_index({ o => bloodstream.relay.same_language(o.language, want) }) is .Some(i) { .Some(.Outside(i)) } else { .None }
+    if w.offered.find_index({ o => bloodstream.media.same_language(o.language, want) && !w.missing.contains(o.url) }) is .Some(i) { .Some(.Outside(i)) } else { .None }
 }
 
 /// The subtitles that go along to a television, of whatever kind it is: those that are on, or for pictures the text in the same language,

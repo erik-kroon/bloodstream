@@ -1,0 +1,106 @@
+/// How the lists of the add-ons come to this computer, whoever makes them, and what happens when one is gone or says nothing.
+namespace bloodstream
+
+priv fn some_lists() -> Vec<bloodstream.sources.Shown> {
+    let one = bloodstream.sources.Shown { base: "https://one", kind: .Series, id: "top", name: "Popular" }
+    [one.clone(), bloodstream.sources.Shown { id: "new", ..one.clone() }, bloodstream.sources.Shown { base: "https://two", kind: .Movie, ..one }]
+}
+
+priv fn page_of(from: u64, count: u64) -> Vec<bloodstream.core.Card> { [bloodstream.core.Card { title: bloodstream.core.Title { id: "t$n", kind: .Series, name: "Title $n" } } for n in from..from + count] }
+
+test "a little of every list comes first, then the shows of the library, and then the rest" {
+    let (all, c) = (some_lists(), Catalog {})
+    let own = [bloodstream.core.Title { id: "mine", kind: .Series, name: "Mine" }]
+    c.fit(all, 1000)
+    for i in 0..3u64 { assert c.next(all, own) == .Some(.Page { list: i, skip: 0 }); c.take_page(i, page_of(i * 100, 50), 800) }
+    assert c.next(all, own) == .Some(.Own(0))
+    c.own.cards.push(bloodstream.core.Card { title: own[0].clone() })
+    assert c.next(all, own) == .Some(.Page { list: 0, skip: 50 })
+    // A page with nothing new on it is the end, as it is for an add-on that always sends the same one.
+    for i in 0..3u64 { c.take_page(i, page_of(i * 100, 50), 800) }
+    // All episodes are asked for of the shows that most people want, and not of films or of the lists beside.
+    assert c.next(all, own) == .Some(.Episodes { list: 0, card: 0 })
+    c.lists[0].looked = 50
+    assert c.next(all, own) is .None
+    // Everything can be found, and what is in two lists once.
+    assert c.finder().cards.len() == 151
+}
+
+test "a list that comes anew after a week can be looked in meanwhile, and one that is gone cannot" {
+    let (all, c) = (some_lists(), Catalog {})
+    c.fit(all, 1000)
+    for i in 0..3u64 { c.take_page(i, page_of(i * 100, 10), 10) }
+    let later: i64 = 1000 + 8 * 86_400
+    c.fit(all[..2], later)
+    assert c.lists.len() == 2 && !c.lists[0].whole && c.finder().cards.len() == 20
+    // An add-on that is down leaves what it said before.
+    c.take_page(0, [], 0)
+    assert c.lists[0].whole && c.lists[0].cards.len() == 10
+    // Another one that is added is asked too.
+    c.fit(all, later)
+    assert c.next(all, []) == .Some(.Page { list: 1, skip: 0 })
+}
+
+test "an add-on that says nothing is left alone, longer each time, and then asked for the same shows once more" {
+    let (all, c) = (some_lists()[..1].to_vec(), Catalog {})
+    c.fit(all, 1000)
+    c.take_page(0, page_of(0, 9), 9)
+    let full = bloodstream.core.Card { title: page_of(0, 1)[0].title.clone(), episodes: [bloodstream.core.Named { id: "e" }] }
+    assert !c.take_show(0, 0, .Some(full)) && c.next(all, []) == .Some(.Episodes { list: 0, card: 1 })
+    assert !c.take_show(0, 1, .None) && !c.take_show(0, 2, .Some(page_of(2, 1)[0].clone())) && c.take_show(0, 3, .None)
+    assert c.next(all, []) == .Some(.Episodes { list: 0, card: 1 })
+    // Those that have none the second time either have none.
+    assert !c.take_show(0, 1, .None) && !c.take_show(0, 2, .None) && c.take_show(0, 3, .None)
+    assert c.next(all, []) == .Some(.Episodes { list: 0, card: 4 })
+    let a = sampled("home")
+    a.settings.quick.on = true
+    let waits: Vec<u64> = []
+    for rest in [Rest.Slow, .Long, .Long, .Slow, .Long] { a.take_catalog(bloodstream.core.Finder.new([]), rest); waits.push((a.bar.read_at - a.now) / 1_000_000_000) }
+    assert waits == [6, 300, 600, 6, 300]
+}
+
+test "the catalog is read at once and then grows, but not while a film plays and not when nobody wants it" {
+    let a = sampled("home")
+    a.jobs = []
+    a.tend_catalog()
+    assert a.jobs.is_empty()
+    a.settings.quick.on = true
+    a.tend_catalog()
+    assert a.jobs.len() == 1 && a.jobs[0] is .Catalog { steps: 0, .. }
+    a.take_catalog(bloodstream.core.Finder.new([]), .Short)
+    a.jobs = []
+    a.tend_catalog()
+    assert a.jobs.is_empty()
+    a.now += 10_000_000_000
+    a.watch = sampled("playing").watch
+    a.tend_catalog()
+    assert a.jobs.is_empty() && a.catalog_wakes() is .None
+    a.watch.clear()
+    a.tend_catalog()
+    assert a.jobs[0] is .Catalog { steps, .. } && steps > 0
+}
+
+/// A web on which every add-on says the same.
+priv layer SayingWeb(said: str): bloodstream.sources.Web {
+    fn get(_url: str, _most: u64) -> Vec<u8> fails { bloodstream.sources.Trouble } { std.bytes.of_str(said) }
+    fn stop() {}
+}
+
+test "what an add-on could not say once is asked again the next time, and what it did say is not" {
+    let full = "{\"metas\":[{\"id\":\"s\",\"type\":\"series\",\"name\":\"Some Show\"}],\"meta\":{\"id\":\"s\",\"type\":\"series\",\"name\":\"Some Show\",\"videos\":[{\"id\":\"s:1:1\",\"season\":1,\"episode\":1}]},\"streams\":[{\"url\":\"https://films.example/a.mp4\",\"name\":\"1080p\"}]}"
+    let empty = "{\"metas\":[],\"meta\":{\"id\":\"s\",\"type\":\"series\",\"name\":\"Some Show\"},\"streams\":[]}"
+    let base = "https://films.example"
+    let asked = bloodstream.sources.Asked { search: "some" }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let s = bloodstream.sources.Shelf { folder: "/kept" }
+        std.sys.Fs.make_dir_all(s.folder)?
+        // The last one is empty again, and what is kept counts.
+        for (said, many) in [(empty.clone(), 0u64), (full, 1), (empty, 1)] {
+            provide { SayingWeb(said) } {
+                assert fetch_titles(s, some_lists()[0], asked)?.len() == many
+                assert fetch_detail(s, base, .Series, "s")?.episodes.len() == many
+                assert fetch_streams(s, (base.clone(), "Films"), .Series, "s:1:1")?.len() == many
+            }
+        }
+    }
+}

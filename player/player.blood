@@ -31,9 +31,10 @@ pub struct Picture {
 }
 
 /// Which of the tracks of a file are wanted, by their places among those of their kind, from 0: the sound, or whichever the player takes,
-/// and the subtitles, with how many seconds later than the file says they come, and whether they are pictures, which the player draws.
+/// and the subtitles, with how many seconds later than the file says they come, and whether they are pictures, which the player draws. Then
+/// the second subtitles, for those who read two at once. A Mac has only one at a time of those inside an address.
 @derive(Copy, Eq)
-pub struct Tracks { pub sound: Option<u64> = .None, pub words: Option<u64> = .None, pub later: f64 = 0.0, pub drawn: bool = false }
+pub struct Tracks { pub sound: Option<u64> = .None, pub words: Option<u64> = .None, pub later: f64 = 0.0, pub drawn: bool = false, pub under: Option<u64> = .None, pub under_later: f64 = 0.0 }
 
 /// One of the two has one, and the other has none: what is in an `Option` cannot be changed where it is.
 pub struct Player { priv mac: Vec<MacPlayer> = [], priv mpv: Vec<MpvPlayer> = [] }
@@ -100,11 +101,15 @@ pub fn Player.picture(mut p: Player) -> Option<Picture> needs { Native } { if st
 /// Hands the last picture to `f`, four bytes for each pixel: red, green, blue, and 255. Only on Linux, where it is in memory.
 pub fn Player.with_pixels(p: Player, f: ([u8]) -> ()) { if p.mpv.len() > 0 { f(p.mpv[0].pixels) } }
 
-/// Takes the tracks that are wanted, where the player reads the file by itself. On a Mac the relay has put them into what plays.
-pub fn Player.take(mut p: Player, tracks: Tracks) needs { Native } { if !(std.os.target() is .MacOs) { p.mpv[0].take(tracks) } }
+/// The sounds and the subtitles inside what plays. It says them once, when it knows them.
+pub fn Player.found(mut p: Player) -> Option<Found> needs { Native } { if std.os.target() is .MacOs { p.mac[0].found() } else { p.mpv[0].found() } }
 
-/// What the subtitles say now, where the player reads them. "" on a Mac, where the relay does.
-pub fn Player.said(p: Player) -> str { if p.mpv.is_empty() { "" } else { p.mpv[0].said.clone() } }
+/// Takes the tracks that are wanted, where the player reads the film by itself: everything on Linux, and on a Mac what comes from an address.
+/// For other films the relay has put them into what plays, and nobody calls this.
+pub fn Player.take(mut p: Player, tracks: Tracks) needs { Native } { if std.os.target() is .MacOs { p.mac[0].take(tracks) } else { p.mpv[0].take(tracks) } }
+
+/// What the subtitles say now, where the player reads them, and those under them.
+pub fn Player.said(p: Player) -> (str, str) needs { Native } { if std.os.target() is .MacOs { p.mac[0].said() } else { (p.mpv[0].said.clone(), p.mpv[0].said_under.clone()) } }
 
 /// How many seconds of the film the player has from where it is on, without a gap.
 pub fn Player.ahead(p: Player) -> f64 needs { Native } { if std.os.target() is .MacOs { p.mac[0].ahead() } else { p.mpv[0].ahead() } }

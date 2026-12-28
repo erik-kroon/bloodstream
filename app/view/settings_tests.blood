@@ -92,6 +92,11 @@ test "a choice is a chip, and pressing one chooses it" {
     press_on(mut a, draw_settings, row.child("row").child("now"))
     press_on(mut a, draw_settings, off)
     assert a.settings.subtitles == "" && !shows_on(a, draw_settings, off)
+    // Without subtitles there is nothing for a second one to stand under.
+    let under = ui.key("settings").child("page").child("watching").child("rows").child("under")
+    assert !shows_on(a, draw_settings, under)
+    a.settings.subtitles = "eng"
+    assert shows_on(a, draw_settings, under)
     press_on(mut a, draw_settings, chip_of("room", "room", 3))
     assert a.settings.room == 50
 }

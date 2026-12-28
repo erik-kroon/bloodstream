@@ -245,6 +245,8 @@ test "Play does not start a dub that nobody asked for" {
 test "a language in the title is not the one that is spoken" {
     assert Facts.from_name("The.French.Dispatch.2021.1080p.WEB").tongues.may_have("eng")
     assert !Facts.from_name("Le.Film.2021.FRENCH.1080p.WEB").tongues.may_have("eng")
+    // The languages of the subtitles are not spoken either.
+    assert Facts.from_name("Film 1080p Farsi Sub").tongues.codes().is_empty() && Facts.from_name("Film 1080p Farsi Dubbed").tongues.codes() == ["per"]
     assert !Facts.from_name("Film 1080p 🇷🇺").tongues.may_have("eng") && Facts.from_name("Film 1080p 🇬🇧 / 🇪🇸").tongues.may_have("eng")
 }
 

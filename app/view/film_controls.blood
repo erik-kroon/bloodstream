@@ -209,7 +209,7 @@ priv fn draw_moving(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
 priv fn right_tools(a: App, w: Watching) -> Vec<Tool> {
     let casting = w.stage is .Casting
     let out: Vec<Tool> = []
-    if has_choices(w) { out.push(Tool { key: "captions", mark: if w.captions == .Off { .Words } else { .WordsOn }, name: "Subtitles", cap: "C", msg: .OpenMenu(.Captions), open: w.menu == .Captions }) }
+    if has_choices(a, w) { out.push(Tool { key: "captions", mark: if w.captions == .Off { .Words } else { .WordsOn }, name: tracks_name(a, w), cap: "C", msg: .OpenMenu(.Captions), open: w.menu == .Captions || w.menu == .Under }) }
     if a.can.cast && !w.is_live() { out.push(Tool { key: "cast", mark: .Screen, name: "Play on a television", cap: "T", msg: .OpenMenu(.Cast), open: w.menu == .Cast }) }
     if a.can_change_quality() { out.push(Tool { key: "quality", mark: .Quality, name: "Quality", cap: "Q", msg: .OpenMenu(.Quality), open: w.menu == .Quality }) }
     if w.sources.len() > 1 { out.push(Tool { key: "sources", mark: .Stack, name: "Other sources", cap: "S", msg: .OpenMenu(.Sources), open: w.menu == .Sources }) }
@@ -284,10 +284,10 @@ priv fn lit_tool(a: App, w: Watching, next: bool, track: f32) -> Option<(str, st
 }
 
 /// There are subtitles, or more than one sound, to choose from.
-priv fn has_choices(w: Watching) -> bool {
-    if !w.offered.is_empty() { return true }
-    match w.playable { .Some(p) => !p.captions.is_empty() || p.sounds.len() > 1, .None => false }
-}
+priv fn has_choices(a: App, w: Watching) -> bool { !w.offered.is_empty() || w.playable is .Some(p) && !p.captions.is_empty() || has_sounds(a, w) }
+
+/// What the button of their menu is called, by what is in it.
+priv fn tracks_name(a: App, w: Watching) -> str { if has_sounds(a, w) { "Subtitles and sound" } else { "Subtitles" } }
 
 priv fn speaker(a: App) -> Mark {
     let (level, muted) = a.loudness()

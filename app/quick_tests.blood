@@ -1,0 +1,295 @@
+/// The quick search as somebody meets it: what a key brings, what comes first, what Return plays, and what stays when the window is gone.
+namespace bloodstream
+
+priv fn carded(id: str, name: str, year: str) -> bloodstream.core.Card { bloodstream.core.Card { title: bloodstream.core.Title { id: id.clone(), kind: .Movie, name: name.clone(), year: year.clone(), poster: "p/$id" } } }
+
+priv fn series(id: str, name: str, episodes: [(u32, u32, str)]) -> bloodstream.core.Card {
+    bloodstream.core.Card { title: bloodstream.core.Title { id: id.clone(), kind: .Series, name: name.clone(), poster: "p/$id" }, episodes: [bloodstream.core.Named { id: "$id:${e.0}:${e.1}", season: e.0, number: e.1, name: e.2.clone() } for e in episodes] }
+}
+
+/// The sample of Home with the quick search on, and with these cards to look in.
+priv fn called(cards: [bloodstream.core.Card]) -> App {
+    let a = sampled("home")
+    a.settings.quick.on = true
+    a.bar.catalog = bloodstream.core.Finder.new([c.clone() for c in cards])
+    a.hear(.Quick(.Call))
+    a
+}
+
+priv fn write_in(mut a: App, words: str) {
+    let end = a.bar.typed.value.len()
+    a.hear(.Quick(.Typed(ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: 0, caret: end }, text: words.clone() })))
+}
+
+priv fn first_words(a: App) -> str { if a.bar.answers.is_empty() { "" } else { "${a.bar.answers[0].name()} / ${a.bar.answers[0].words(a.today)}" } }
+
+test "the key brings what somebody is in the middle of, and Return goes on with it where it stopped" {
+    let a = called([])
+    assert a.bar.open && first_words(a).starts_with("Night of the Living Dead / 56 min left") && a.bar.answers[0].verb() == "Go on"
+    a.hear(.Quick(.PressPicked))
+    assert !a.bar.open && a.is_watching() && a.watch[0].video == "tt1movie" && a.watch[0].start == 2400.0
+}
+
+test "without the setting the key does nothing" {
+    let a = sampled("home")
+    a.hear(.Quick(.Call))
+    assert !a.bar.open
+}
+
+test "an episode is found by its name and plays, and a famous one comes before a film that no list has" {
+    let a = called([series("bb", "Breaking Bad", [(5, 14, "Ozymandias")])])
+    write_in(mut a, "ozymandias")
+    a.now += 200_000_000
+    a.tend_bar()
+    let row = a.bar.asked[0].clone()
+    a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([carded("x", "Ozymandias", "2022").title]) })
+    assert a.bar.answers.len() == 2 && first_words(a) == "Ozymandias / Breaking Bad  ·  S5 E14"
+    a.hear(.Quick(.PressPicked))
+    assert a.is_watching() && a.watch[0].video == "bb:5:14"
+}
+
+test "a season and an episode of a show that only an add-on knows can be played" {
+    let a = called([])
+    write_in(mut a, "nobody knows s2e3")
+    a.now += 200_000_000
+    a.tend_bar()
+    let row = a.bar.asked[0].clone()
+    // Without the code, which no add-on understands.
+    assert row.asked.search == "nobody knows"
+    a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([series("nk", "Nobody Knows", []).title, carded("f", "Nobody Knows", "2004").title]) })
+    assert a.bar.answers.len() == 1 && a.answer_plays(a.bar.answers[0]) is .Some(.Play { video, .. }) && video == "nk:2:3"
+}
+
+test "add-ons are asked once somebody stops typing, and never for one letter" {
+    let a = called([])
+    write_in(mut a, "n")
+    a.now += 1_000_000_000
+    a.tend_bar()
+    assert a.bar.asked.is_empty()
+    write_in(mut a, "ni")
+    a.tend_bar()
+    assert a.bar.asked.is_empty()
+    a.now += 200_000_000
+    a.tend_bar()
+    assert !a.bar.asked.is_empty() && a.bar.is_asking()
+    let hands = Hands.open()
+    let job = Job.List { spot: .Quick, list: a.bar.asked[0].list.clone(), asked: a.bar.asked[0].asked.clone() }
+    hands.tell_words(a.bar.words)
+    assert !hands.is_old(job)
+    write_in(mut a, "nig")
+    hands.tell_words(a.bar.words)
+    assert hands.is_old(job)
+    hands.release()
+}
+
+test "what somebody went to stays picked when more is found, and else the best one is" {
+    for moved in [true, false] {
+        let a = called([carded("a", "Heat", "1995"), carded("b", "Heat Wave", "2009")])
+        write_in(mut a, "heat")
+        if moved { a.hear(.Quick(.Step(true))) }
+        a.now += 200_000_000
+        a.tend_bar()
+        a.take_catalog(bloodstream.core.Finder.new([carded("c", "Heat", "1986"), carded("a", "Heat", "1995"), carded("b", "Heat Wave", "2009")]), .Done)
+        assert a.bar.answers[a.bar.pick].title.id == (if moved { "b" } else { "c" })
+    }
+}
+
+test "the arrows go around, and take the lines along" {
+    let a = called([carded("$n", "Heat $n", "1995") for n in 0..20u64])
+    write_in(mut a, "heat")
+    a.hear(.Quick(.Step(false)))
+    assert a.bar.pick == 19 && a.bar.from == 20 - QUICK_LINES
+    a.hear(.Quick(.Step(true)))
+    assert a.bar.pick == 0 && a.bar.from == 0
+    // The wheel, and what is picked stays in sight.
+    a.hear(.Quick(.Roll(130.0)))
+    assert a.bar.from == 3 && a.bar.pick == 3
+}
+
+test "Escape empties the field and then puts the bar away, and so do the key and another app" {
+    let a = called([])
+    write_in(mut a, "heat")
+    a.hear(.Quick(.Escape))
+    assert a.bar.open && a.bar.typed.value.is_empty()
+    a.hear(.Quick(.Escape))
+    assert !a.bar.open
+    a.hear(.Quick(.Call))
+    a.hear(.Quick(.Call))
+    assert !a.bar.open
+    a.hear(.Quick(.Call))
+    // It says so before it had the keys, too.
+    a.hear(.Quick(.Keys(false)))
+    assert a.bar.open
+    a.hear(.Quick(.Keys(true)))
+    a.hear(.Quick(.Keys(false)))
+    assert !a.bar.open
+}
+
+test "a show that nobody saw yet begins with its first episode, at once and without its page" {
+    let a = called([series("s", "Some Show", [(1, 1, "Pilot"), (1, 2, "The Second")])])
+    a.watch = sampled("playing").watch
+    write_in(mut a, "some show")
+    // Its episodes stand under it, to take another one.
+    assert [x.name() for x in a.bar.answers] == ["Some Show", "Pilot", "The Second"]
+    a.hear(.Quick(.PressPicked))
+    assert !a.bar.open && a.is_watching() && a.watch[0].video == "s:1:1" && a.desk.is_empty()
+}
+
+/// The show that an add-on finds, with nothing known of it here.
+priv fn found_live(typed: str) -> App {
+    let a = called([])
+    write_in(mut a, typed)
+    a.now += 300_000_000
+    a.tend_bar()
+    let row = a.bar.asked[0].clone()
+    a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([series("hc", "House of Cards", []).title, series("ot", "The Spiders", []).title]) })
+    a.jobs = []
+    a.tend_bar()
+    a
+}
+
+priv fn its_episodes() -> bloodstream.core.Detail { bloodstream.core.Detail { title: series("hc", "House of Cards", []).title, episodes: [bloodstream.core.Episode { id: "hc:${1 + n / 2}:${1 + n % 2}", season: 1 + n / 2, number: 1 + n % 2, name: "Chapter ${n + 1}" } for n in 0..4u32] } }
+
+test "a show that only an add-on knows is asked for its episodes, once, and they show, also with a wrong letter" {
+    for (typed, first, many) in [("hosue of cards", "House of Cards", 5u64), ("hosue of cards episode 2 season 1", "Chapter 2", 1), ("house of cards season 2", "Chapter 3", 2)] {
+        let a = found_live(typed)
+        assert a.jobs.len() == 1 && a.jobs[0] is .Detail { id, .. } && id == "hc"
+        a.tend_bar()
+        assert a.jobs.len() == 1
+        a.land(.Detail { id: "hc", detail: .Ok(its_episodes()) })
+        assert "$typed ${a.bar.answers[0].name()} ${[x.name() for x in a.bar.answers if x.title.id == "hc" && (x.episode is .Some(_) || many == 5)].len()}" == "$typed $first $many"
+        // What has nothing of these words in its name is of no use beside it.
+        assert !a.bar.answers.any({ x => x.title.id == "ot" })
+    }
+}
+
+test "of two shows with one name the one comes first that the add-on names first, whichever answers sooner" {
+    let a = called([])
+    write_in(mut a, "house of cards s1e2")
+    a.now += 300_000_000
+    a.tend_bar()
+    let row = a.bar.asked[0].clone()
+    a.land(.List { spot: .Quick, list: row.list, asked: row.asked, titles: .Ok([series("hc", "House of Cards", []).title, series("old", "House of Cards", []).title]) })
+    a.tend_bar()
+    a.land(.Detail { id: "old", detail: .Ok(bloodstream.core.Detail { title: series("old", "House of Cards", []).title, episodes: [bloodstream.core.Episode { id: "old:1:2", season: 1, number: 2, name: "Old" }] }) })
+    a.land(.Detail { id: "hc", detail: .Ok(its_episodes()) })
+    assert [x.name() for x in a.bar.answers][..2].to_vec() == ["Chapter 2", "Old"]
+}
+
+test "Return before the episodes are here waits in the bar and then plays, and says so when none come" {
+    for comes in [true, false] {
+        let a = found_live("house of cards")
+        a.hear(.Quick(.PressPicked))
+        assert a.bar.open && !a.is_watching() && a.bar.said == "Finding where to begin…"
+        // An add-on that had enough of being asked says that there are none.
+        a.land(.Detail { id: "hc", detail: .Ok(if comes { its_episodes() } else { bloodstream.core.Detail { title: its_episodes().title } }) })
+        assert a.is_watching() == comes && a.bar.open != comes
+        if comes { assert a.watch[0].video == "hc:1:1"; continue }
+        a.jobs = []
+        a.tend_bar()
+        assert a.jobs.is_empty() && a.bar.said == "Its episodes did not come. Return tries again."
+        a.hear(.Quick(.PressPicked))
+        assert a.jobs.len() == 1
+    }
+}
+
+test "the page of an answer opens in the window, and the film stays in the small one" {
+    let a = called([carded("h", "Heat", "1995")])
+    a.watch = sampled("playing").watch
+    write_in(mut a, "heat")
+    a.hear(.Quick(.Open))
+    assert !a.bar.open && a.floats() && a.page is .Title(t) && t.id == "h" && last_order(a) == .Some(.Forward)
+}
+
+test "with a way to call it Bloodstream stays when its window closes, and else it ends" {
+    for (on, sign, key) in [(false, true, true), (true, false, false), (true, true, false), (true, false, true)] {
+        let a = sampled("playing")
+        a.settings.quick.on = on
+        a.settings.quick.in_bar = sign
+        a.bar.called = key
+        a.hear(.CloseAll)
+        let stays = on && (sign || key)
+        assert a.hides_pages() == stays && a.orders.contains(.Quit) == !stays
+        if !stays { continue }
+        // The film was in that window, and nobody would hear where it is.
+        assert !a.is_watching()
+        a.grant_wish(.Pages)
+        assert !a.hides_pages() && last_order(a) == .Some(.Forward)
+    }
+}
+
+test "when a film in the small window ends without the large one, Bloodstream waits to be called" {
+    let a = sampled("beside")
+    a.settings.quick.on = true
+    a.hear(.CloseAll)
+    assert a.is_watching() && a.hides_pages()
+    a.hear(.CloseFilm)
+    assert !a.is_watching() && a.hides_pages() && !a.orders.contains(.Quit)
+    a.hear(.Quick(.Call))
+    a.hear(.Quick(.PressPicked))
+    assert a.is_watching() && !a.hides_pages()
+}
+
+test "opened at login there is no window, and opened by hand there is one" {
+    for quietly in [true, false] {
+        let a = sampled("home")
+        a.settings.quick.on = true
+        a.settings.quick.at_login = true
+        a.open_quietly()
+        assert a.hides_pages()
+        a.grant_wish(.Opened { quietly })
+        assert a.hides_pages() == quietly && a.bar.opens_by is .None
+    }
+}
+
+test "Settings take new keys, and say why some will not do" {
+    let a = sampled("settings-quick-keys")
+    assert a.listens()
+    a.hear(.Quick(.Take(bloodstream.core.Shortcut { key: "k", option: false, shift: false })))
+    assert a.listens() && a.bar.trouble == "Hold ⌘, ⌥ or ⌃ with it." && a.settings.quick.shortcut == bloodstream.core.Shortcut {}
+    a.hear(.Quick(.Take(bloodstream.core.Shortcut { key: "k", command: true, option: true, shift: false })))
+    assert !a.listens() && a.bar.trouble.is_empty() && a.settings.quick.shortcut.words() == "⌥⌘K"
+}
+
+test "the keys that are pressed in Settings are the ones that are taken" {
+    let a = sampled("settings-quick")
+    // High enough to have that button in sight without scrolling.
+    a.height = 2400.0
+    let w = ui.Scene.open<Msg>(8192, a.width, a.height)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut a, .Activate { id: KEYS_FIELD }, draw, { mut a, move m, move c => a.hear(m); c.focus(a.wants_keys()); c })
+    assert a.listens()
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut a, .Key { key: .F { n: 5 }, mods: ui.Mods { ctrl: true } }, draw, { mut a, move m, move c => a.hear(m); c })
+    assert a.settings.quick.shortcut.words() == "⌃F5" && !a.listens()
+}
+
+test "without the quick search nothing opens Bloodstream at login" {
+    let a = sampled("settings-quick")
+    a.hear(.Quick(.SwitchLogin))
+    assert a.settings.quick.at_login && last_order(a) == .Some(.AtLogin(true))
+    a.hear(.Quick(.Switch))
+    assert !a.settings.quick.on && !a.settings.quick.at_login && last_order(a) == .Some(.AtLogin(false))
+}
+
+test "the posters that show come first, few at a time, and are there at once the next time" {
+    let a = called([carded("$n", "Heat $n", "1995") for n in 0..14u64])
+    write_in(mut a, "heat")
+    a.jobs = []
+    a.tend_small()
+    let asked: Vec<str> = []
+    for j in a.jobs { if j is .Small { url } { asked.push(url.clone()) } }
+    assert asked == a.bar_pictures().slice(0, 8)
+    let (seen, gone) = (asked[0].clone(), asked[1].clone())
+    a.land(.Small { url: seen.clone(), pixels: .Some(Pixels { width: 1, height: 1, bytes: [0, 0, 0, 255] }) })
+    a.land(.Small { url: gone.clone(), pixels: .None })
+    assert a.bar.pictures.arrived.any({ p => p.0 == seen }) && a.bar.small.is_settled(gone)
+    a.hear(.Quick(.Close))
+    a.hear(.Quick(.Call))
+    write_in(mut a, "heat")
+    a.tend_small()
+    // One that did not come is asked for once more.
+    assert a.bar.pictures.arrived.any({ p => p.0 == seen }) && a.bar.small.is_settled(seen) && !a.bar.small.is_settled(gone)
+}

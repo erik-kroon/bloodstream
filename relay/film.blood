@@ -165,7 +165,7 @@ fn choose_sound(h: bloodstream.media.Header, o: Order) -> Option<u64> {
         if !o.hears(t) { continue }
         let score: u32 = if o.whole || t.is_known() { 4 } else { 1 }
         if o.sound == .Some(t.number) { score += 100 }
-        if same_language(t.language, o.language) { score += 10 }
+        if bloodstream.media.same_language(t.language, o.language) { score += 10 }
         if t.is_default { score += 2 }
         if std.text.lower(t.name).contains("commentary") { score -= 1 }
         if score > most { most = score; best = .Some(t.number) }
@@ -191,23 +191,6 @@ priv fn sound_words(codec: str) -> str {
     if codec.starts_with("A_AAC") { return "AAC" }
     if codec.starts_with("A_DTS") { return "DTS" }
     match codec { "A_AC3" => "Dolby Digital", "A_EAC3" => "Dolby Digital Plus", "A_TRUEHD" => "TrueHD", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", "A_MPEG/L2" => "MP2", _ => "" }
-}
-
-/// Files say "eng", "en" or "en-US", and "fre" or "fra".
-pub fn same_language(a: str, b: str) -> bool {
-    let (x, y) = (short_language(a), short_language(b))
-    !x.is_empty() && x == y
-}
-
-/// "en" for "eng" or "en-US", as add-ons and Whisper write languages. "" for one that nobody knows.
-fn short_language(code: str) -> str {
-    let c = std.text.lower(code.split("-")[0].trim())
-    match c {
-        "eng" => "en", "fre" | "fra" => "fr", "ger" | "deu" => "de", "spa" => "es", "ita" => "it", "por" | "pob" => "pt", "dut" | "nld" => "nl"
-        "swe" => "sv", "nor" | "nob" => "no", "dan" => "da", "fin" => "fi", "ice" | "isl" => "is", "pol" => "pl", "rus" => "ru", "ukr" => "uk"
-        "cze" | "ces" => "cs", "slo" | "slk" => "sk", "hun" => "hu", "rum" | "ron" => "ro", "gre" | "ell" => "el", "tur" => "tr", "ara" => "ar"
-        "heb" => "he", "hin" => "hi", "jpn" => "ja", "kor" => "ko", "chi" | "zho" => "zh", "und" => "", _ => c
-    }
 }
 
 /// Makes a film ready to be repacked: which tracks go in, and what they are.
@@ -495,7 +478,7 @@ fn chapters_of(markers: [bloodstream.media.Marker], zero_ns: u64, length: f64, l
         if out.len() > 0 && out[out.len() - 1].start >= start { continue }
         // The name in the language of the person, or else the first that the file has.
         let name: str = ""
-        for (lang, n) in m.names { if same_language(lang, language) { name = n.clone(); break } }
+        for (lang, n) in m.names { if bloodstream.media.same_language(lang, language) { name = n.clone(); break } }
         if name.is_empty() && m.names.len() > 0 { name = m.names[0].1.clone() }
         out.push(Chapter { start, name })
     }

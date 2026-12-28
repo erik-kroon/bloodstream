@@ -3,10 +3,10 @@ namespace bloodstream
 
 priv fn text(number: u64, language: str) -> bloodstream.relay.Choice { bloodstream.relay.Choice { number, language: language.clone() } }
 priv fn prints(number: u64, language: str) -> bloodstream.relay.Choice { bloodstream.relay.Choice { number, language: language.clone(), pictures: true } }
-priv fn from_addon(language: str) -> bloodstream.sources.Caption { bloodstream.sources.Caption { language: language.clone(), url: "https://words/$language" } }
+priv fn from_addon(language: str) -> bloodstream.core.Caption { bloodstream.core.Caption { language: language.clone(), url: "https://words/$language" } }
 
 /// A film that plays with these subtitles inside, and these from an add-on.
-priv fn film_with(inside: [bloodstream.relay.Choice], offered: [bloodstream.sources.Caption]) -> App {
+priv fn film_with(inside: [bloodstream.relay.Choice], offered: [bloodstream.core.Caption]) -> App {
     let a = started()
     a.hear(.Play { title: film(), video: FILM })
     a.land(.Streams { base: asked(a), video: FILM, sources: [source("Film 1080p", "a")] })

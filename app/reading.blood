@@ -1,0 +1,152 @@
+/// The subtitles from files of their own, which a source brings along or an add-on has, and the second subtitles, for whoever reads two
+/// languages at once. The first are chosen in `watch.blood`, by the language that somebody wants. The second stand under them, can come
+/// from anywhere that the first can, and are only there while the first are. A television gets the first alone.
+namespace bloodstream
+
+// ---- those that came with the source
+
+/// Takes the subtitles of the source that opens in the place of those of the one before it. They come first, since they fit its file. What
+/// is on goes on, by its address, and goes off when only the source before had it.
+pub fn App.take_own(mut a: App, own: Vec<bloodstream.core.Caption>) {
+    let (before, there) = (a.watch[0].offered.clone(), a.few_captions(own))
+    let (first, second) = (a.watch[0].captions, a.watch[0].under)
+    for o in before { if !o.own && !there.any({ x => x.url == o.url }) { there.push(o.clone()) } }
+    a.watch[0].missing = []
+    a.watch[0].offered = there.clone()
+    a.watch[0].captions = moved_to(a.watch[0].captions, before, there)
+    a.watch[0].under = moved_to(a.watch[0].under, before, there)
+    if first != .Off && a.watch[0].captions == .Off { a.watch[0].lines = []; a.watch[0].said = "" }
+    if second != .Off && a.watch[0].under == .Off { a.watch[0].under_lines = []; a.watch[0].under_said = "" }
+    // What was still on its way was asked for by the try before, and nobody waits for that any more.
+    if a.watch[0].lines.is_empty() { a.fetch_lines(a.watch[0].captions) }
+    if a.watch[0].under_lines.is_empty() { a.fetch_lines(a.watch[0].under) }
+}
+
+/// An add-on answered. One that brought some along with the source can name the same again here.
+pub fn App.offer_more(mut a: App, all: Vec<bloodstream.core.Caption>) {
+    for c in a.few_captions(all) { if !a.watch[0].offered.any({ o => o.url == c.url }) { a.watch[0].offered.push(c.clone()) } }
+    a.choose_captions()
+}
+
+/// Where the same subtitles are in another list, or `Off` when they are not.
+priv fn moved_to(which: Captions, before: [bloodstream.core.Caption], now: [bloodstream.core.Caption]) -> Captions {
+    let .Outside(i) = which else { return which }
+    if i < before.len() && now.find_index({ c => c.url == before[i].url }) is .Some(k) { .Outside(k) } else { .Off }
+}
+
+/// The address of those from a file of their own.
+priv fn Watching.address_of(w: Watching, which: Captions) -> Option<str> { if which is .Outside(i) && i < w.offered.len() { .Some(w.offered[i].url.clone()) } else { .None } }
+
+/// Has the lines of `which` fetched, when they are in a file of their own.
+pub fn App.fetch_lines(mut a: App, which: Captions) { if a.watch[0].address_of(which) is .Some(url) { a.jobs.push(.CaptionFile { url, try_number: a.watch[0].try_number }) } }
+
+/// Lines came for the subtitles at `url`. They are only of use while those are the ones that were picked, or while nobody reads any.
+pub fn App.take_lines(mut a: App, url: str, try_number: u64, lines: Vec<bloodstream.media.Line>) {
+    if !a.watch.any({ w => w.try_number == try_number }) || a.take_along(url, lines) { return }
+    let (first, second) = (a.watch[0].address_of(a.watch[0].captions) == .Some(url.clone()), a.watch[0].address_of(a.watch[0].under) == .Some(url.clone()))
+    if lines.is_empty() && (first || second) { a.miss_lines(url, first) } else if second { a.watch[0].under_lines = lines.clone() } else if first || !(a.watch[0].captions is .Outside(_)) { a.watch[0].lines = lines.clone() }
+    a.go_there()
+    a.tend_words_there()
+}
+
+/// Those at `url` did not come, or are no subtitles. Others in the same language take their place, and only when there are none is anybody told.
+priv fn App.miss_lines(mut a: App, url: str, first: bool) {
+    a.watch[0].missing.push(url.clone())
+    let language = a.watch[0].language_of_captions(if first { a.watch[0].captions } else { a.watch[0].under })
+    let menu = a.watch[0].menu
+    let next = if first { a.captions_in(language) } else { a.under_in(language) }
+    match next {
+        .Some(which) => if first { a.pick_captions(which) } else { a.pick_under(which) }
+        .None => a.tell(if first { "Those subtitles did not come." } else { "The second subtitles did not come." })
+    }
+    a.watch[0].menu = menu
+}
+
+/// The language of the subtitles `which`, as whoever has them writes it. "" for those that Bloodstream makes, and for none.
+pub fn Watching.language_of_captions(w: Watching, which: Captions) -> str {
+    match which {
+        .Off | .Made(_) => ""
+        .Outside(i) => if i < w.offered.len() { w.offered[i].language.clone() } else { "" }
+        .Inside(n) => match w.playable { .Some(p) => language_of(p.captions, n), .None => "" }
+    }
+}
+
+// ---- the second subtitles
+
+/// The language that somebody reads under the first: as they chose it for this title, or else as Settings say. "" for none, and when it is
+/// the same as that of the first.
+pub fn App.wants_under(a: App) -> str {
+    let first = a.wants_captions()
+    if !a.is_watching() || first.is_empty() { return "" }
+    let chosen = a.library.under(a.watch[0].title.id)
+    let want = if chosen.is_empty() { a.settings.under.clone() } else if chosen == NO_CAPTIONS { "" } else { chosen }
+    if bloodstream.media.has_language(first, want) { "" } else { want }
+}
+
+/// All that can stand under the first. Pictures cannot, since they have places of their own, and of those inside an address macOS reads
+/// only one at a time.
+pub fn App.under_rows(a: App) -> Vec<Captions> {
+    let out: Vec<Captions> = []
+    if !a.is_watching() { return out }
+    let w: view Watching = a.watch[0]
+    let alone = !WHOLE && a.plays_address() && w.captions is .Inside(_)
+    if w.playable is .Some(p) && !alone { for c in p.captions { if !c.pictures && w.captions != .Inside(c.number) { out.push(.Inside(c.number)) } } }
+    for i in 0..w.offered.len() { if w.captions != .Outside(i) { out.push(.Outside(i)) } }
+    out
+}
+
+/// Whether there can be two now: the first are on, and there are others.
+pub fn App.can_read_two(a: App) -> bool { a.is_watching() && a.watch[0].stage is .Playing && a.watch[0].captions != .Off && !a.under_rows().is_empty() }
+
+/// The first of them in the language `want` that is all of what is said.
+priv fn App.under_in(a: App, want: str) -> Option<Captions> {
+    let w: view Watching = a.watch[0]
+    for which in a.under_rows() {
+        if !bloodstream.media.same_language(w.language_of_captions(which), want) { continue }
+        if which is .Inside(n) && w.playable is .Some(p) && p.captions.any({ c => c.number == n && (is_forced(c) || c.kind == BY_LISTENING) }) { continue }
+        if w.address_of(which) is .Some(url) && w.missing.contains(url) { continue }
+        return .Some(which)
+    }
+    .None
+}
+
+/// For somebody who reads two languages, when there are none in the first of them: one file that has both, or else the second alone.
+pub fn App.instead_of_first(a: App) -> Option<Captions> {
+    let (first, second) = (a.wants_captions(), a.wants_under())
+    if second.is_empty() { return .None }
+    let w: view Watching = a.watch[0]
+    match w.offered.find_index({ o => bloodstream.media.has_language(o.language, first) && bloodstream.media.has_language(o.language, second) && !w.missing.contains(o.url) }) { .Some(i) => .Some(.Outside(i)), .None => a.captions_in(second) }
+}
+
+/// The second subtitles in the language that somebody wants there, once the first are on. Those that somebody picked stay.
+pub fn App.choose_under(mut a: App) {
+    if !a.is_watching() || a.watch[0].captions == .Off || a.watch[0].under != .Off { return }
+    let want = a.wants_under()
+    // The first can be in that language too, while there are none in their own.
+    if want.is_empty() || bloodstream.media.has_language(a.watch[0].language_of_captions(a.watch[0].captions), want) { return }
+    if a.under_in(want) is .Some(which) { let menu = a.watch[0].menu; a.pick_under(which); a.watch[0].menu = menu }
+}
+
+pub fn App.pick_under(mut a: App, which: Captions) {
+    if !a.is_watching() || which != .Off && !a.under_rows().contains(which) { return }
+    a.watch[0].under = which
+    a.watch[0].under_lines = []
+    a.watch[0].under_said = ""
+    a.watch[0].menu = .Closed
+    a.fetch_lines(which)
+}
+
+/// The first subtitles changed. What stood under them stays when it still can.
+pub fn App.settle_under(mut a: App) {
+    let under = a.watch[0].under
+    if under != .Off && (a.watch[0].captions == .Off || !a.under_rows().contains(under)) { a.watch[0].under = .Off; a.watch[0].under_lines = []; a.watch[0].under_said = "" }
+    a.choose_under()
+}
+
+/// Somebody chose the second subtitles, or none. The episodes after this one begin the same way.
+pub fn App.keep_under(mut a: App, which: Captions) {
+    if !a.is_watching() { return }
+    let language = if which == .Off { NO_CAPTIONS.clone() } else { a.watch[0].language_of_captions(which) }
+    a.library.keep_under(a.watch[0].title.clone(), language)
+    a.save_library()
+}

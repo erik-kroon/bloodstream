@@ -44,7 +44,7 @@ fn Film.list_abroad(f: Film, caption: Option<Caption>, apple: bool) -> str {
     let line: fn(bloodstream.media.Load) -> str = { l => "#EXT-X-STREAM-INF:BANDWIDTH=${std.num.max(l.peak, 1)},AVERAGE-BANDWIDTH=${std.num.max(l.average, 1)}" }
     let inside = ""
     if f.remake is .Some(m) && m.surround is .Some(s) {
-        let language = short_language(m.track.language)
+        let language = bloodstream.media.short_language(m.track.language)
         let tag: str = if language.is_empty() { "und" } else { unquoted(language) }
         let called: fn(str, str, str) -> str = { group, tag, channels => "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"$group\",NAME=\"Film\",LANGUAGE=\"$tag\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"$channels\"" }
         out.push("${called("surround", tag, s.frame.channel_words())},URI=\"surround.m3u8\"\n")

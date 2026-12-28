@@ -1,0 +1,17 @@
+/// The tracks inside an address, as macOS and mpv list them.
+namespace bloodstream.player
+
+test "the forced twins that macOS makes up are left out, and those that a file really has are not" {
+    let t = Track { language: "en", name: "English" }
+    let all = [t.clone(), Track { forced: true, place: 1, ..t.clone() }, Track { language: "fa", place: 2 }, Track { language: "fa", name: "Signs", forced: true, place: 3 }]
+    assert [x.place for x in without_shadows(all)] == [0, 2, 3]
+}
+
+test "mpv counts sounds and subtitles by themselves, and a list that is damaged says what can be read" {
+    let list = "[{\"id\":1,\"type\":\"video\"},{\"id\":1,\"type\":\"audio\",\"lang\":\"eng\"},{\"id\":2,\"type\":\"audio\",\"lang\":\"fas\",\"title\":\"Dub\",\"selected\":true},{\"id\":1,\"type\":\"sub\",\"codec\":\"hdmv_pgs_subtitle\",\"forced\":true},{\"id\":2,\"type\":\"sub\",\"lang\":\"en\",\"codec\":\"subrip\"}]"
+    let f = read_tracks(list)
+    assert f.sounds == [Track { language: "eng" }, Track { language: "fas", name: "Dub", place: 1 }] && f.sound == 1
+    assert f.words == [Track { pictures: true, forced: true }, Track { language: "en", place: 1 }]
+    for bad in ["", "null", "{}", "[1,null,\"a\"]", "[{\"type\":3,\"lang\":[]}]"] { let g = read_tracks(bad); assert g.sounds.is_empty() && g.words.is_empty() }
+    for cut in 0..list.len() { let g = read_tracks(list[..cut]); assert g.sounds.len() <= 2 && g.words.len() <= 2 }
+}

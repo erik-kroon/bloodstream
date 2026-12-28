@@ -1,12 +1,10 @@
-/// The menus over a film: subtitles and sound, the televisions to send it to, the quality, and the other sources.
+/// The menus over a film: the televisions to send it to, the quality, and the other sources. Subtitles and sound are in `track_menus.blood`.
 namespace bloodstream
 
 priv const MENU_W: f32 = 250.0
 /// The televisions have short names, and Apple's list opens under theirs, so that menu is no wider than its words need.
 priv const CAST_W: f32 = 212.0
 priv const ROW_H: f32 = 34.0
-/// Where the rows for subtitles that Bloodstream makes are in the menu's list, after those from add-ons.
-pub const MADE: u64 = 2000
 /// The menus stand on the bar's line, above the buttons.
 priv const MENU_ABOVE: f32 = 88.0
 
@@ -39,6 +37,7 @@ priv fn draw_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
             match w.menu {
                 .Film { .. } => on_top_menu(a, mut v)
                 .Captions => captions_menu(a, w, mut v)
+                .Under => under_menu(a, w, list_height(a), (a.cinema(), MENU_W), mut v)
                 .Cast => cast_menu(a, w, mut v)
                 .Quality => quality_menu(a, mut v)
                 .Sources => sources_menu(a, w, mut v)
@@ -50,11 +49,11 @@ priv fn draw_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
 
 /// How wide the open menu is, so that the subtitles can stand beside it.
 priv fn menu_width(a: App, w: Watching) -> f32 {
-    let sounds = match w.playable { .Some(p) => p.sounds.len(), .None => 0 }
     let inner = match w.menu {
         // It is where the click was, and goes with the next press.
         .Film { .. } => return 0.0
-        .Captions => if sounds > 1 || a.in_stereo() is .Some(_) { 2.0 * MENU_W - 24.0 } else { MENU_W }
+        .Captions => if has_sounds(a, w) { 2.0 * MENU_W - 24.0 } else { MENU_W }
+        .Under => MENU_W
         .Cast => CAST_W
         .Quality => MENU_W
         .Sources => std.num.min(400.0, a.width - 2.0 * SIDE - 20.0)
@@ -63,57 +62,11 @@ priv fn menu_width(a: App, w: Watching) -> f32 {
     inner + 14.0
 }
 
-/// So high that the menu stays inside the window.
-priv fn list_height(a: App) -> f32 { std.num.max(a.height - 300.0, 140.0) }
-
-// ---- subtitles and sound
-
-priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
-    let ink = a.cinema()
-    let empty: Vec<bloodstream.relay.Choice> = []
-    let (inside, sounds, sound) = match w.playable { .Some(p) => (p.captions.clone(), p.sounds.clone(), p.sound), .None => (empty.clone(), empty, 0u64) }
-    v.col("subtitles", ui.Box { w: .Fixed { pt: MENU_W }, gap: 1.0 }) { mut v =>
-        menu_heading(mut v, "heading", "Subtitles")
-        // The row under the list takes its room from the list, so that large letters above the menu still have theirs.
-        let sizes = has_letters(a, w)
-        v.scroll("list", ui.Box { max_h: std.num.max(list_height(a) - if sizes { LETTERS_H } else { 0.0 }, 120.0), gap: 1.0 }) { mut v =>
-            // On a television those that went along are on, and pictures cannot be chosen.
-            let there = a.is_casting()
-            let on = a.captions_on()
-            choice(mut v, 0, ("Off", ""), on == .Off, ink, .PickCaptions(.Off))
-            for i in 0..inside.len() { if !there || !inside[i].pictures { choice(mut v, 1 + i, choice_words(inside[i]), on == .Inside(inside[i].number), ink, .PickCaptions(.Inside(inside[i].number))) } }
-            if !w.offered.is_empty() {
-                menu_heading(mut v, "outside", "From add-ons")
-                for i in 0..w.offered.len() { choice(mut v, 1000 + i, (language_name(w.offered[i].language), w.offered[i].name.clone()), on == .Outside(i), ink, .PickCaptions(.Outside(i))) }
-            }
-            if a.can_make_captions() {
-                menu_heading(mut v, "made", if inside.is_empty() && w.offered.is_empty() { "None in this film" } else { "None in your language" })
-                choice(mut v, MADE, ("Make subtitles", "By listening"), on == .Made(.Same), ink, .PickCaptions(.Made(.Same)))
-                choice(mut v, MADE + 1, ("Make them in English", ""), on == .Made(.English), ink, .PickCaptions(.Made(.English)))
-                let said = w.making_words()
-                if !said.is_empty() { menu_note(mut v, "making", said, MENU_W - 24.0) }
-            } else if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
-            if there && inside.any({ c => c.pictures }) { v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 }); menu_note(mut v, "pictures", "This film also has subtitles that are pictures. A television cannot show those.", MENU_W - 24.0) }
-        }
-        if sizes { letters_row(a, mut v) }
-    }
-    let stereo = a.in_stereo()
-    if sounds.len() > 1 || stereo is .Some(_) {
-        v.col("sounds", ui.Box { w: .Fixed { pt: MENU_W - 30.0 }, gap: 1.0 }) { mut v =>
-            menu_heading(mut v, "heading", "Sound")
-            for i in 0..sounds.len() { choice(mut v, i, choice_words(sounds[i]), sounds[i].number == sound, ink, .PickSound(sounds[i].number)) }
-            // A television can show the picture without the sound, and nobody sees that from here.
-            if stereo is .Some(on) { choice(mut v, 500, ("In stereo", "If you hear nothing"), on, ink, .InStereo(!on)) }
-        }
-    }
-}
-
-/// "German", and what else the file says of it: "Full", "Forced".
-priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
-    // A sound without a name of its own is told apart from the others by its sort, and so are subtitles that are pictures.
-    let kind = if c.pictures { "Pictures" } else { c.kind.clone() }
-    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else if c.name.is_empty() { kind } else { c.name.clone() }
-    (language_name(c.language), detail)
+/// So high that the menu stays inside the window, and below what they say when that is above it.
+priv fn list_height(a: App) -> f32 {
+    let two = a.is_watching() && a.watch[0].under != .Off && !a.is_beside(menu_width(a, a.watch[0]))
+    let more = if two { 2.4 * said_line(under_size(said_size(a.width, a.height) * a.settings.letters.scale().to_f32())) } else { 0.0 }
+    std.num.max(a.height - 300.0 - more, 140.0)
 }
 
 // ---- over other apps
@@ -255,46 +208,20 @@ priv fn menu_note(mut v: ui.View<Msg>, key: str, text: str, wide: f32) {
 }
 
 /// One thing to choose, with a check when it is chosen.
-priv fn choice(mut v: ui.View<Msg>, ix: u64, words: (str, str), on: bool, ink: Ink, move msg: Msg) {
+priv fn choice(mut v: ui.View<Msg>, ix: u64, words: (str, str), on: bool, ink: Ink, move msg: Msg) { choice_in(mut v, ix, words, (on, MENU_W), ink, move msg) }
+
+/// The same in a menu of another width, which is the second of `how`.
+priv fn choice_in(mut v: ui.View<Msg>, ix: u64, words: (str, str), how: (bool, f32), ink: Ink, move msg: Msg) {
+    let (on, wide) = how
     let look = menu_row(mut v, ink.lights_ix(v, ix))
     v.row_ix(ix, ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(move msg)
         if on { symbol(mut v, "on", .Check, CINEMA.text) } else { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
-        let used = std.num.min(v.measure_text(words.0, NAME), 160.0)
+        let used = std.num.min(v.measure_text(words.0, NAME), if words.1.is_empty() { wide - 56.0 } else { std.num.min(160.0, wide - 56.0) })
         line(mut v, "label", words.0, (NAME, CINEMA.text), used + 1.0)
-        if !words.1.is_empty() { line(mut v, "detail", words.1, (SMALL, CINEMA.faint), MENU_W - 64.0 - used) }
+        if !words.1.is_empty() && wide - 64.0 - used > 24.0 { line(mut v, "detail", words.1, (SMALL, CINEMA.faint), wide - 64.0 - used) }
     }
 }
 
-/// "English" for "eng", "en" or "en-US": languages by their names, since nobody should have to know the codes.
-pub fn language_name(code: str) -> str {
-    let low = std.text.lower(code.trim())
-    match low {
-        "pt-br" | "pob" | "pb" => return "Portuguese (Brazil)"
-        "es-419" | "es-mx" | "es-la" | "spl" | "ea" => return "Spanish (Latin America)"
-        "zh-tw" | "zh-hant" | "zht" => return "Chinese (Traditional)"
-        "zh-cn" | "zh-hans" | "zhs" | "chs" => return "Chinese (Simplified)"
-        "fr-ca" => return "French (Canada)"
-        _ => {}
-    }
-    let base = low.split("-")[0].clone()
-    let name = match base {
-        "en" | "eng" => "English", "fr" | "fre" | "fra" => "French", "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish"
-        "it" | "ita" => "Italian", "pt" | "por" => "Portuguese", "nl" | "dut" | "nld" => "Dutch", "sv" | "swe" => "Swedish"
-        "no" | "nor" | "nb" | "nob" | "nn" | "nno" => "Norwegian", "da" | "dan" => "Danish", "fi" | "fin" => "Finnish", "is" | "ice" | "isl" => "Icelandic"
-        "pl" | "pol" => "Polish", "ru" | "rus" => "Russian", "uk" | "ukr" => "Ukrainian", "cs" | "cze" | "ces" => "Czech"
-        "sk" | "slo" | "slk" => "Slovak", "hu" | "hun" => "Hungarian", "ro" | "rum" | "ron" => "Romanian", "el" | "gre" | "ell" => "Greek"
-        "tr" | "tur" => "Turkish", "ar" | "ara" => "Arabic", "he" | "heb" => "Hebrew", "hi" | "hin" => "Hindi"
-        "ja" | "jpn" => "Japanese", "ko" | "kor" => "Korean", "zh" | "chi" | "zho" => "Chinese", "th" | "tha" => "Thai"
-        "vi" | "vie" => "Vietnamese", "id" | "ind" => "Indonesian", "ms" | "may" | "msa" => "Malay", "fa" | "per" | "fas" => "Persian"
-        "bg" | "bul" => "Bulgarian", "hr" | "hrv" => "Croatian", "sr" | "srp" => "Serbian", "sl" | "slv" => "Slovenian"
-        "et" | "est" => "Estonian", "lv" | "lav" => "Latvian", "lt" | "lit" => "Lithuanian", "ca" | "cat" => "Catalan"
-        "eu" | "baq" | "eus" => "Basque", "gl" | "glg" => "Galician", "bn" | "ben" => "Bengali", "ta" | "tam" => "Tamil"
-        "te" | "tel" => "Telugu", "ur" | "urd" => "Urdu", "tl" | "tgl" | "fil" => "Filipino", "sq" | "alb" | "sqi" => "Albanian"
-        "mk" | "mac" | "mkd" => "Macedonian", "bs" | "bos" => "Bosnian", "ka" | "geo" | "kat" => "Georgian", "hy" | "arm" | "hye" => "Armenian"
-        "la" | "lat" => "Latin", "ga" | "gle" => "Irish", "cy" | "wel" | "cym" => "Welsh", "af" | "afr" => "Afrikaans"
-        _ => ""
-    }
-    if !name.is_empty() { return name }
-    if base.is_empty() || base == "und" || base == "unk" { "Unknown language" } else { "Language “${code.trim()}”" }
-}
+/// "English" for "eng".
+pub fn language_name(code: str) -> str { bloodstream.media.language_name(code) }

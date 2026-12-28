@@ -20,6 +20,8 @@ pub struct Watch {
     pub ticked: bool = false
     /// By how many seconds its subtitles were moved, with this source.
     pub shift: f64 = 0.0
+    /// And those under them.
+    pub shift_under: f64 = 0.0
 }
 
 @derive(Eq, std.Json)
@@ -34,6 +36,8 @@ pub struct Entry {
     /// file has its own. Nothing until they chose: then it is as Settings say.
     pub captions: str = ""
     pub sound: str = ""
+    /// And the subtitles under those, for whoever reads two languages at once.
+    pub under: str = ""
     /// Of a show: somebody let it be. To watch it again, or to save it, takes that back.
     pub given_up: bool = false
     /// They chose subtitles that are pictures, where there may have been text in the same language.
@@ -146,6 +150,8 @@ pub fn Library.keep_captions(mut l: Library, title: Title, language: str) { let 
 /// Whether those are pictures, which come after text for whoever has not chosen them.
 pub fn Library.likes_pictures(l: Library, id: str) -> bool { if l.entry(id) is .Some(i) { l.entries[i].pictures } else { false } }
 pub fn Library.keep_pictures(mut l: Library, title: Title, on: bool) { let i = l.entry_for(title); l.entries[i].pictures = on }
+pub fn Library.under(l: Library, id: str) -> str { if l.entry(id) is .Some(i) { l.entries[i].under.clone() } else { "" } }
+pub fn Library.keep_under(mut l: Library, title: Title, language: str) { let i = l.entry_for(title); l.entries[i].under = language.clone() }
 pub fn Library.keep_sound(mut l: Library, title: Title, language: str) { let i = l.entry_for(title); l.entries[i].sound = language.clone() }
 
 /// Whose releases of this show somebody likes, or nothing.

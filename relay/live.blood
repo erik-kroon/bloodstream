@@ -50,11 +50,11 @@ priv const SOUND_WAITS: i64 = 4_000_000
 priv const LIST_NS: u64 = 20_000_000_000
 
 /// The languages as television writes them. Some have two codes.
-priv const LANGUAGES: [str; 38] = ["eng", "fre", "fra", "ger", "deu", "spa", "ita", "por", "dut", "nld", "swe", "nor", "nob", "dan", "fin", "ice", "isl", "pol", "rus", "ukr", "cze", "ces", "slo", "slk", "hun", "rum", "ron", "gre", "ell", "tur", "ara", "heb", "hin", "jpn", "kor", "chi", "zho", "pob"]
+priv const LANGUAGES: [str; 40] = ["eng", "fre", "fra", "ger", "deu", "spa", "ita", "por", "dut", "nld", "swe", "nor", "nob", "dan", "fin", "ice", "isl", "pol", "rus", "ukr", "cze", "ces", "slo", "slk", "hun", "rum", "ron", "gre", "ell", "tur", "ara", "heb", "hin", "jpn", "kor", "chi", "zho", "pob", "per", "fas"]
 
 /// Begins with a channel, for somebody who wants to hear `language`. `key` tells it from every other.
 pub fn Relay.begin_live(r: Relay, key: str, language: str) {
-    r.lives.with_mutex { mut all => all.retain({ l => l.key != key }); all.push(Live { key: key.clone(), cast: bloodstream.media.Broadcast.new([l.clone() for l in LANGUAGES if same_language(l, language)]) }) }
+    r.lives.with_mutex { mut all => all.retain({ l => l.key != key }); all.push(Live { key: key.clone(), cast: bloodstream.media.Broadcast.new([l.clone() for l in LANGUAGES if bloodstream.media.same_language(l, language)]) }) }
 }
 
 /// Takes what came of the channel.

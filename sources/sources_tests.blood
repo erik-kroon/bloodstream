@@ -11,6 +11,16 @@ priv layer Web.Gone(why: Trouble): Web {
     fn stop() {}
 }
 
+test "a list says by what else its titles can be found, as names or as links" {
+    let all = read_cards(r#"{"metas":[{"id":"tt1","type":"series","name":"One","cast":["Ann","Bo"],"links":[{"name":"Ann","category":"Cast"},{"name":"Cy","category":"Directors"},{"name":"Drama","category":"Genres"}],"videos":[{"id":"tt1:1:2","season":1,"episode":2,"name":"The Night"},{"season":2}]},{"name":"without an id"},7,{"id":"tt2","type":"movie","name":"Two","cast":null,"videos":"x"}]}"#)?
+    assert all.len() == 2 && all[0].people == ["Ann", "Bo", "Cy"] && all[0].episodes.len() == 1 && all[0].episodes[0].name == "The Night"
+    assert all[1].people.is_empty() && all[1].episodes.is_empty()
+    for bad in ["", "[]", "<html>", "{\"metas\":", "null"] {
+        let r: Result<Vec<bloodstream.core.Card>, Trouble> = try read_cards(bad)
+        assert match r { .Ok(none) => none.is_empty(), .Err(_) => true }
+    }
+}
+
 test "a kept answer is used while it is fresh, and when the web is gone" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let s = Shelf { folder: "/kept" }
@@ -86,4 +96,15 @@ test "an add-on can ask for something to be said to an address, and only for wha
     assert all.len() == 3 && all[0].headers == [("Referer", "https://b/"), ("User-Agent", "X")] && !all[0].plain
     // Those who share a torrent are told nothing.
     assert all[1].headers.is_empty() && all[2].headers.is_empty()
+}
+
+test "a source brings its own subtitles, in the ways that add-ons write them, and only from safe addresses" {
+    let all = read_streams("A", "{\"streams\":[{\"url\":\"https://a/1\",\"subtitles\":[{\"id\":\"1\",\"lang\":\"en\",\"url\":\"https://s/en.vtt\"},{\"language\":\"fas\",\"label\":\"Farsi\",\"url\":\"https://s/fa.srt\"},{\"label\":\"English + Farsi\",\"url\":\"https://s/both.srt\"},{\"lang\":\"en\",\"url\":\"https://s/en.vtt\"},{\"lang\":\"sv\",\"url\":\"file:///etc/passwd\"},{\"url\":\"https://s/what\"},7,null]},{\"url\":\"https://a/2\",\"subtitles\":\"none\"},{\"url\":\"https://a/3\"}]}")?
+    assert all.len() == 3 && all[1].captions.is_empty() && all[2].captions.is_empty()
+    assert [(c.language.clone(), c.url.clone(), c.name.clone()) for c in all[0].captions] == [("en", "https://s/en.vtt", ""), ("fas", "https://s/fa.srt", "Farsi"), ("English + Farsi", "https://s/both.srt", "")]
+    assert !all[0].captions.any({ c => !c.own })
+    // One that has thousands does not fill the list of the sources.
+    let many: str = ""
+    for i in 0..500u64 { if i > 0 { many.push(",") }; many.push("{\"lang\":\"en\",\"url\":\"https://s/$i\"}") }
+    assert read_streams("A", "{\"streams\":[{\"url\":\"https://a/1\",\"subtitles\":[$many]}]}")?[0].captions.len() == 60
 }

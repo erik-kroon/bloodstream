@@ -20,6 +20,8 @@ Package {
             "layoutSubtreeIfNeeded", "mediaSelectionGroupForMediaCharacteristic:", "options", "performClick:", "playerLayerWithPlayer:", "removeFromSuperview", "removeObserver:forKeyPath:"
             "reasonForWaitingToPlay", "selectMediaOption:inMediaSelectionGroup:", "setAllowsExternalPlayback:", "setDelegate:", "setFrame:", "setPlayer:", "setPreventsDisplaySleepDuringVideoPlayback:", "setRoutePickerButtonBordered:", "setRoutePickerButtonColor:forState:"
             "subviews"
+            "AVPlayerItemLegibleOutput", "NSOperationQueue", "commonKey", "commonMetadata", "stringValue", "extendedLanguageTag", "hasMediaCharacteristic:", "mainQueue", "setAppliesMediaSelectionCriteriaAutomatically:"
+            "setDelegate:queue:", "setSuppressesPlayerRendering:", "string", "underlyingQueue"
         ]
         linux: Link { libs: ["mpv"] }
         macos: Link { frameworks: ["AppKit", "AVFoundation", "AVKit", "CoreMedia", "CoreVideo", "Foundation"] }

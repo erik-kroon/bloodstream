@@ -166,7 +166,7 @@ test "the subtitles and the sound that are on here go along to a television" {
     a.hear(.StopCast)
     let german = bloodstream.relay.Choice { number: 4, language: "ger" }
     a.watch[0].playable = .Some(bloodstream.relay.Playable { sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, german], sound: 4, captions: [bloodstream.relay.Choice { number: 7, language: "ger" }], ..playable() })
-    a.watch[0].offered = [bloodstream.sources.Caption { language: "eng", url: "https://words.example/1.srt" }]
+    a.watch[0].offered = [bloodstream.core.Caption { language: "eng", url: "https://words.example/1.srt" }]
     a.watch[0].captions = .Inside(7)
     a.watch[0].shift = 0.5
     let den = bloodstream.engine.Device { name: "Den", ip: "10.0.0.2" }
@@ -209,7 +209,7 @@ test "an episode waits a moment for its subtitles before it goes to a television
         a.land(.Casting { begins: false, now: .Ok(there("IDLE", 0.0)) })
         a.watch[0].stage = .Opening
         a.watch[0].source = .Some(source("Show S01E03 1080p", "a"))
-        a.watch[0].offered = [bloodstream.sources.Caption { language: "eng", url: "https://words.example/3.srt" }]
+        a.watch[0].offered = [bloodstream.core.Caption { language: "eng", url: "https://words.example/3.srt" }]
         a.watch[0].captions = .Off
         a.library.keep_captions(a.watch[0].title.clone(), "eng")
         a.jobs = []

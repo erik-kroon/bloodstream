@@ -4,13 +4,14 @@ namespace bloodstream.media
 @derive(Eq, Show)
 pub struct Line { pub from: f64, pub to: f64, pub text: str }
 
-/// Reads SRT and WebVTT, which differ only in what does not matter here.
+/// Reads SRT and WebVTT, which differ only in what does not matter here, and the lines of an ASS or SSA file.
 pub fn read_subtitles(bytes: [u8]) -> Vec<Line> {
     let out: Vec<Line> = []
     let now: Option<(f64, f64)> = .None
     let text: str = ""
     for raw in decoded(bytes).lines() {
         let line = raw.trim()
+        if line.starts_with("Dialogue:") { if dialogue(line[9..]) is .Some(l) { out.push(l) }; continue }
         if line.contains("-->") {
             finish(mut out, now, text)
             text = ""
@@ -25,6 +26,15 @@ pub fn read_subtitles(bytes: [u8]) -> Vec<Line> {
     finish(mut out, now, text)
     out.sort_by { a, b => if a.from < b.from { .Less } else if a.from > b.from { .Greater } else { .Equal } }
     out
+}
+
+/// "0,0:00:01.00,0:00:02.50,Default,,0,0,0,,Well,\Nyes" of an ASS file: when, and what. Shapes that it draws are no words.
+priv fn dialogue(said: str) -> Option<Line> {
+    let parts = said.split(",")
+    if parts.len() < 10 || said.contains("\\p1") { return .None }
+    let (.Some(from), .Some(to)) = (time_of(parts[1].trim()), time_of(parts[2].trim())) else { return .None }
+    // Inside a film the two times are not there, and a number is.
+    line_from_frame("S_TEXT/ASS", std.bytes.of_str("0,0,${std.text.join(parts[3..].to_vec(), ",")}"), from, to)
 }
 
 priv fn finish(mut out: Vec<Line>, when: Option<(f64, f64)>, text: str) {
@@ -78,10 +88,28 @@ priv fn clock(seconds: f64) -> str {
 
 /// Text from a file that may be older than UTF-8. Then it is most likely Western European.
 priv fn decoded(bytes: [u8]) -> str {
+    // Windows calls it Unicode, and says with the first two bytes which half of each pair comes first.
+    if bytes.len() >= 2 && (bytes[0] == 0xFF && bytes[1] == 0xFE || bytes[0] == 0xFE && bytes[1] == 0xFF) { return from_pairs(bytes[2..], bytes[0] == 0xFE) }
     let from: u64 = if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { 3 } else { 0 }
     if std.bytes.is_valid_utf8(bytes[from..]) { return std.text.from_utf8_lossy(bytes[from..]) }
     let out: str = ""
     for b in bytes { if std.text.Char.check(b.to_u32()) is .Some(c) { out.push_char(c) } }
+    out
+}
+
+/// UTF-16. A pair that means nothing is left out.
+priv fn from_pairs(bytes: [u8], high_first: bool) -> str {
+    let out: str = ""
+    let first: u32 = 0
+    for i in 0..bytes.len() / 2 {
+        let (a, b) = (bytes[2 * i].to_u32(), bytes[2 * i + 1].to_u32())
+        let n = if high_first { a * 256 + b } else { b * 256 + a }
+        // What does not fit in one pair takes two.
+        if n >= 0xD800 && n < 0xDC00 { first = n; continue }
+        let whole = if n >= 0xDC00 && n < 0xE000 { if first == 0 { continue }; 0x1_0000 + (first - 0xD800) * 1024 + n - 0xDC00 } else { n }
+        first = 0
+        if std.text.Char.check(whole) is .Some(c) { out.push_char(c) }
+    }
     out
 }
 

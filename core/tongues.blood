@@ -35,11 +35,12 @@ priv fn known() -> Vec<Tongue> {
         Tongue { code: "jpn", flags: "🇯🇵", words: "jpn japanese" }
         Tongue { code: "kor", flags: "🇰🇷", words: "kor korean" }
         Tongue { code: "chi", flags: "🇨🇳🇹🇼", words: "chi chinese mandarin cantonese" }
+        Tongue { code: "per", flags: "🇮🇷", words: "persian farsi" }
     ]
 }
 
 /// `words` are those of the name, in small letters. Only what comes after the year or the quality counts, or “The French
-/// Dispatch” would be in French.
+/// Dispatch” would be in French. A language beside “sub” is that of the subtitles, and nobody hears it.
 pub fn Tongues.from_name(name: str, words: [str]) -> Tongues {
     let bits: u32 = 0
     let all = known()
@@ -47,7 +48,7 @@ pub fn Tongues.from_name(name: str, words: [str]) -> Tongues {
     for i in 0..all.len() {
         let bit: u32 = 1u32 << i.to_u32()
         for flag in flags_in(all[i].flags) { if name.contains(flag) { bits = bits | bit } }
-        for own in all[i].words.split(" ") { for w in words[from..] { if w == own { bits = bits | bit } } }
+        for own in all[i].words.split(" ") { for j in from..words.len() { if words[j] == own && !(j > from && words[j - 1].contains("sub")) && !(j + 1 < words.len() && words[j + 1].contains("sub")) { bits = bits | bit } } }
     }
     Tongues { bits }
 }
@@ -60,6 +61,18 @@ priv fn ends_title(w: str) -> bool {
     if w.len() == 4 && (w.starts_with("19") || w.starts_with("20")) && (w.byte(2) >= '0' && w.byte(2) <= '9') && (w.byte(3) >= '0' && w.byte(3) <= '9') { return true }
     if w == "2160p" || w == "1080p" || w == "720p" || w == "480p" || w == "4k" { return true }
     w.len() == 6 && w.byte(0) == 's' && w.byte(3) == 'e' && w.byte(1) >= '0' && w.byte(1) <= '9'
+}
+
+pub fn Tongues.none() -> Tongues { Tongues {} }
+
+/// The languages that are in either.
+pub fn Tongues.with(t: Tongues, other: Tongues) -> Tongues { Tongues { bits: t.bits | other.bits } }
+
+/// What it says that it is in, by their codes. Nothing when it says nothing.
+pub fn Tongues.codes(t: Tongues) -> Vec<str> {
+    if t.bits == 0 { return [] }
+    let all = known()
+    [all[i].code.clone() for i in 0..all.len() if (t.bits & (1u32 << i.to_u32())) != 0]
 }
 
 /// Whether nothing says that it is in another language than `code`, such as "eng".

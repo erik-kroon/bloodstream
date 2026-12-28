@@ -69,6 +69,8 @@ pub struct Settings {
     pub size: Size = .Balanced
     /// The language of subtitles as three letters, "eng", or nothing for none.
     pub subtitles: str = "eng"
+    /// The same for those under them, for whoever reads two languages at once.
+    pub under: str = ""
     pub letters: Letters = .Medium
     /// The language to hear when a release has more than one.
     pub speech: str = "eng"
@@ -82,6 +84,8 @@ pub struct Settings {
     pub small_window: Option<Place> = .None
     pub look: Look = .Dark
     pub density: Density = .Cozy
+    /// Called from any app: see `shortcut.blood`.
+    pub quick: Quick = Quick {}
     /// Where films go while they are watched. Nothing for the app's own folder.
     pub folder: str = ""
     /// The VPN that films come through, by its address on a Mac and elsewhere by its name, or nothing for any connection.

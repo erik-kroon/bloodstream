@@ -1,0 +1,12 @@
+/// The names of languages, as files, playlists and add-ons write them.
+namespace bloodstream.media
+
+test "one language is one, by its codes, its names, and with a country or a remark" {
+    for said in ["fa", "per", "fas", "Farsi", "PERSIAN", "fa-IR", "Persian (SDH)"] { assert same_language(said, "per") }
+    assert !same_language("en", "per") && !same_language("", "per") && !same_language("", "")
+    // One file with two languages is neither of them, and has both.
+    assert !same_language("English + Farsi", "eng") && has_language("English + Farsi", "eng") && has_language("English + Farsi", "per") && !has_language("English + Farsi", "ger")
+    assert !has_language("Klingon", "") && language_name("") != ""
+    // A code that is none gives way to the name, and one that is right does not.
+    assert track_language("sp", "Spanish") == "es" && track_language("", "Persian dub") == "fa" && track_language("en", "Commentary for French") == "en" && track_language("xx", "Original") == "xx" && track_language("", "English + Farsi") == ""
+}

@@ -1,10 +1,10 @@
-/// The settings, all on one page: how films play and by which way they come, how the app looks, the room films take, and the add-ons.
+/// The settings, all on one page: how films play and by which way they come, the quick search, how the app looks, the room films take, and the add-ons.
 namespace bloodstream
 
 /// Languages as add-ons write them: every one that a release can say it is in, the most asked for first. The settings offer
 /// the first `OFFERED`, and `language_name` says what each is called.
-pub const LANGUAGES: [str; 25] = ["eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "pol", "tur", "rus", "ara", "hin", "jpn", "kor", "chi", "ukr", "nor", "dan", "fin", "cze", "hun", "rum", "gre", "heb"]
-priv const OFFERED: u64 = 16
+pub const LANGUAGES: [str; 26] = ["eng", "spa", "fre", "ger", "ita", "por", "dut", "swe", "pol", "tur", "rus", "ara", "per", "hin", "jpn", "kor", "chi", "ukr", "nor", "dan", "fin", "cze", "hun", "rum", "gre", "heb"]
+priv const OFFERED: u64 = 17
 
 priv const ROOMS: [u32; 5] = [5, 10, 20, 50, 100]
 
@@ -20,6 +20,7 @@ pub fn draw_settings(a: App, mut v: ui.View<Msg>) {
             v.describe_heading()
             draw_watching(a, mut v, wide)
             draw_tunnel(a, mut v, wide)
+            if a.can.quick { draw_quick_settings(a, mut v, wide) }
             draw_look(a, mut v, wide)
             draw_room(a, mut v, wide)
             draw_carrying(a, mut v, wide)
@@ -97,6 +98,11 @@ priv fn draw_watching(a: App, mut v: ui.View<Msg>, wide: f32) {
         choice_row(mut v, "size", ("Size of the file", "Balanced looks good and starts soon. Small starts sooner and takes less room. Best picture takes the largest your connection carries."), worded(.Size, [z.words() for z in bloodstream.core.SIZES], s.size.words()), wide, ink)
         divider(mut v, "1", ink)
         long_row(mut v, "subtitles", ("Subtitles", "Shown when a film has them in this language."), (.Subtitles, languages(.Subtitles, s.subtitles, true)), (wide, a.unfolded == .Some(.Subtitles)), ink)
+        // Without the first there is nothing for them to stand under.
+        if !s.subtitles.is_empty() {
+            divider(mut v, "under line", ink)
+            long_row(mut v, "under", ("Second subtitles", "Another language under the first, for whoever reads two at once."), (.Under, [c.clone() for c in languages(.Under, s.under, true) if c.label != language_name(s.subtitles)]), (wide, a.unfolded == .Some(.Under)), ink)
+        }
         divider(mut v, "letters line", ink)
         choice_row(mut v, "letters", ("Size of the subtitles", "You can change it over a film too, in the menu of its subtitles."), worded(.Letters, [l.word() for l in bloodstream.core.LETTERS], s.letters.word()), wide, ink)
         divider(mut v, "2", ink)

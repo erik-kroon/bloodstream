@@ -218,7 +218,7 @@ priv fn App.take_came(mut a: App, i: u64, c: KeepCame) {
 priv fn App.seek_words(mut a: App, i: u64, inside: Vec<str>) {
     let k = a.library.kept[i].clone()
     let language = a.kept_reading(k.title.id)
-    a.library.kept[i].words_inside = !language.is_empty() && inside.any({ l => bloodstream.relay.same_language(l, language) })
+    a.library.kept[i].words_inside = !language.is_empty() && inside.any({ l => bloodstream.media.same_language(l, language) })
     if language.is_empty() || a.library.kept[i].words_inside || !k.words.is_empty() || a.keeping.worded.contains(k.video) { return }
     a.keeping.worded.push(k.video.clone())
     a.jobs.push(.KeepWords { hash: k.hash.clone(), file: k.file ?? 0, order: WordsOrder { kind: k.title.kind, video: k.video.clone(), language, bases: [x.base.clone() for x in a.addons({ x => x.subtitles })], path: "" } })
@@ -255,11 +255,11 @@ pub fn App.kept_source(a: App, video: str) -> Option<bloodstream.core.Source> {
 }
 
 /// The subtitles that lie beside it.
-pub fn App.kept_captions(a: App, video: str) -> Vec<bloodstream.sources.Caption> {
+pub fn App.kept_captions(a: App, video: str) -> Vec<bloodstream.core.Caption> {
     let .Some(i) = a.library.kept_at(video) else { return [] }
     let k: view bloodstream.core.Kept = a.library.kept[i]
     if k.words.is_empty() { return [] }
-    [bloodstream.sources.Caption { language: k.words.clone(), url: "$ON_DISK${a.keeping_at}/${k.hash}-${k.file ?? 0}.srt", name: "Kept with it" }]
+    [bloodstream.core.Caption { language: k.words.clone(), url: "$ON_DISK${a.keeping_at}/${k.hash}-${k.file ?? 0}.srt", name: "Kept with it" }]
 }
 
 /// Whether what plays, or is about to, is all here. The engine checks it before it plays, which takes a while for a large one, and nobody

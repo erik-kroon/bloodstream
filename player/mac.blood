@@ -25,8 +25,8 @@ pub extern service Av {
     @objc("playerItemWithAsset:") priv fn item_of(c: mackit.base.Ref, asset: mackit.base.Ref) -> mackit.base.Ref
     @objc("playerWithPlayerItem:") fn player(c: mackit.base.Ref, item: mackit.base.Ref) -> mackit.base.Ref
     @objc("initWithOutputSettings:") priv fn init_output(o: mackit.base.Ref, settings: Option<mackit.base.Ref>) -> mackit.base.Ref
-    @objc("addOutput:") priv fn add_output(item: mackit.base.Ref, o: mackit.base.Ref)
-    @objc("removeOutput:") priv fn remove_output(item: mackit.base.Ref, o: mackit.base.Ref)
+    @objc("addOutput:") fn add_output(item: mackit.base.Ref, o: mackit.base.Ref)
+    @objc("removeOutput:") fn remove_output(item: mackit.base.Ref, o: mackit.base.Ref)
     @objc("setPreferredForwardBufferDuration:") fn read_ahead(item: mackit.base.Ref, seconds: f64)
     @objc("replaceCurrentItemWithPlayerItem:") fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
     @objc("play") fn play(p: mackit.base.Ref)
@@ -64,6 +64,22 @@ pub extern service Av {
     @objc("videoAttributes") priv fn video_of(variant: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("presentationSize") priv fn size_of_video(video: mackit.base.Ref) -> Extent
     @objc("setPreferredMaximumResolution:") priv fn set_most(item: mackit.base.Ref, move size: Extent)
+    // The sounds and the subtitles inside an address: see `inside.blood`.
+    @objc("setAppliesMediaSelectionCriteriaAutomatically:") priv fn choose_by_itself(p: mackit.base.Ref, on: u8)
+    @objc("extendedLanguageTag") fn language(option: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("commonMetadata") fn notes(option: mackit.base.Ref) -> mackit.base.Ref
+    @objc("commonKey") fn note_key(note: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("stringValue") fn note_text(note: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("hasMediaCharacteristic:") fn is_like(option: mackit.base.Ref, what: mackit.base.Ref) -> u8
+    @objc_class("AVPlayerItemLegibleOutput") fn c_words() -> mackit.base.Ref
+    @objc("setSuppressesPlayerRendering:") fn hide_words(output: mackit.base.Ref, on: u8)
+    @objc("setDelegate:queue:") fn tell_on(output: mackit.base.Ref, who: Option<mackit.base.Ref>, queue: Option<mackit.base.Ref>)
+    @objc_class("NSOperationQueue") fn c_queue() -> mackit.base.Ref
+    @objc("mainQueue") fn main_queue(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("underlyingQueue") fn queue(q: mackit.base.Ref) -> mackit.base.Ref
+    @objc("string") fn plain(styled: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @c_symbol("bloodstream_player_words") fn words_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    @c_symbol("bloodstream_player_jumped") fn jumped_work() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
     // On a television: see `beam.blood`.
     @objc("setAllowsExternalPlayback:") fn allow_abroad(p: mackit.base.Ref, on: u8)
     @objc("isExternalPlaybackActive") fn is_abroad(p: mackit.base.Ref) -> u8
@@ -113,13 +129,13 @@ struct Place { x: f64, y: f64, w: f64, h: f64 }
 @repr(C) @derive(Copy)
 priv struct Extent { w: f64, h: f64 }
 
-/// Whether macOS was asked for the sizes of the picture, and has said them.
+/// Whether macOS was asked for something about the film, and has said it.
 @derive(Copy, Eq)
-priv enum Sizes { Unasked, Asked, Told }
+enum Asked { Not, Yes, Told }
 
 struct MacPlayer {
     priv player: mackit.base.Ref
-    priv item: mackit.base.Ref
+    item: mackit.base.Ref
     priv output: mackit.base.Ref
     /// Where to begin once it can.
     priv start: f64
@@ -138,7 +154,15 @@ struct MacPlayer {
     priv quiet_at: f64 = 0.0
     /// How often the pictures had stopped while the film went on, and a new output picked them up again.
     priv renewals: u64 = 0
-    priv sizes: Sizes = .Unasked
+    priv sizes: Asked = .Not
+    /// The tracks inside the address, those that were picked, and what hears the words: see `inside.blood`.
+    tracks_known: Asked = .Not
+    /// And whether the app heard which there are.
+    tracks_told: bool = false
+    tracks: Option<Tracks> = .None
+    /// The subtitles that come on once those before them are off, and when that is.
+    words_due: Option<(u64, u64)> = .None
+    ear: Option<Ear> = .None
     /// No larger picture than this one, or 0.
     priv most: Extent = Extent { w: 0.0, h: 0.0 }
 }
@@ -157,6 +181,8 @@ fn MacPlayer.open(url: str, start: f64, extra: [(str, str)]) -> Option<MacPlayer
     Av.add_output(item, output)
     Av.read_ahead(item, AHEAD_SECONDS)
     let player = mackit.base.Cf.retain(Av.player(Av.c_player(), item))
+    // By itself macOS goes by the languages of this Mac, and by what it does for the subtitles of other apps.
+    Av.choose_by_itself(player, 0)
     .Some(MacPlayer { player, item, output, start, quiet_since: std.perf.now_ns(), quiet_at: start })
 }
 
@@ -212,6 +238,7 @@ fn MacPlayer.tend(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
         if p.length() > 0.0 && p.course.slipped(p.clock()) is .Some(before) { p.head_for(before, false) }
         p.follow_course()
         p.hurry()
+        p.read_due()
         return
     }
     if Av.status(p.item) != 1 { return }
@@ -290,23 +317,8 @@ fn MacPlayer.sizes(mut p: MacPlayer) -> Option<Vec<(u64, u64)>> needs { Av, mack
     if !p.started || p.sizes == .Told { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
-    let (asset, what) = (Av.asset(p.item), mackit.base.pooled("variants"))
-    if p.sizes == .Unasked {
-        // Without this, asking for them could hold up the window.
-        let all = mackit.base.list()
-        all.add(what)
-        Av.learn(asset, all, .None)
-        p.sizes = .Asked
-        return .None
-    }
-    match Av.knows(asset, what, .None) {
-        2 => {}
-        // It failed, or was given up.
-        3 | 4 => { p.sizes = .Told; return .None }
-        _ => return .None
-    }
-    p.sizes = .Told
-    let (variants, out): (mackit.base.Ref, Vec<(u64, u64)>) = (Av.variants(asset), [])
+    if !learns(p.item, "variants", mut p.sizes) { return .None }
+    let (variants, out): (mackit.base.Ref, Vec<(u64, u64)>) = (Av.variants(Av.asset(p.item)), [])
     for i in 0..variants.count() {
         if Av.video_of(variants.at(i)) is .Some(video) {
             let size = Av.size_of_video(video)
@@ -316,10 +328,27 @@ fn MacPlayer.sizes(mut p: MacPlayer) -> Option<Vec<(u64, u64)>> needs { Av, mack
     .Some(out)
 }
 
+/// Asks macOS for `what` of the film, and later whether it knows. True once, when it does: to read it before that could hold up the window.
+fn learns(item: mackit.base.Ref, what: str, mut asked: Asked) -> bool needs { Av, mackit.base.Cf } {
+    if asked == .Told { return false }
+    let (asset, name) = (Av.asset(item), mackit.base.pooled(what))
+    if asked == .Not {
+        let all = mackit.base.list()
+        all.add(name)
+        Av.learn(asset, all, .None)
+        asked = .Yes
+        return false
+    }
+    // 0 and 1 are not yet. Beyond 2 it failed, or was given up.
+    let now = Av.knows(asset, name, .None)
+    if now >= 2 { asked = .Told }
+    now == 2
+}
+
 /// Takes no larger picture than `size` of those inside the address, or whatever the line carries, and goes on from where it is. The film
 /// begins anew for that: told in the middle of one, macOS mostly goes on with what is here already, for up to `AHEAD_SECONDS` and also
 /// after a jump.
-fn MacPlayer.limit(mut p: MacPlayer, size: Option<(u64, u64)>) needs { Av, mackit.base.Cf } {
+fn MacPlayer.limit(mut p: MacPlayer, size: Option<(u64, u64)>) needs { Native } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let (w, h) = size ?? (0, 0)
@@ -331,24 +360,27 @@ fn MacPlayer.limit(mut p: MacPlayer, size: Option<(u64, u64)>) needs { Av, macki
 
 /// Asks at `url` anew for the film that plays, and goes on from `start`. macOS never lets go of a connection that is dead without a word,
 /// whatever its item is told, and it looks for a new one only for a new item. False when that is no address.
-fn MacPlayer.again(mut p: MacPlayer, url: str, start: f64, extra: [(str, str)]) -> bool needs { Av, mackit.base.Cf } {
+fn MacPlayer.again(mut p: MacPlayer, url: str, start: f64, extra: [(str, str)]) -> bool needs { Native } {
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let .Some(item) = film_at(url, extra) else { return false }
     // Whoever was asked for the sizes is gone.
-    if p.sizes == .Asked { p.sizes = .Unasked }
+    if p.sizes == .Yes { p.sizes = .Not }
+    // What was picked can be chosen again only once macOS knows the tracks of the new one.
+    p.tracks_known = .Not
     p.begin_with(item, start)
     true
 }
 
 /// `item` takes the place of what plays, from `from` on. It plays or stands still as before, and the last picture stays until its first one.
-priv fn MacPlayer.begin_with(mut p: MacPlayer, item: mackit.base.Ref, from: f64) needs { Av, mackit.base.Cf } {
+priv fn MacPlayer.begin_with(mut p: MacPlayer, item: mackit.base.Ref, from: f64) needs { Native } {
     Av.set_most(item, p.most)
     Av.read_ahead(item, AHEAD_SECONDS)
     let output = Av.init_output(mackit.base.Cf.alloc(Av.c_output()), .Some(picture_settings()))
     Av.add_output(item, output)
     Av.pause(p.player)
     Av.remove_output(p.item, p.output)
+    p.carry_tracks(item)
     Av.replace(p.player, .Some(item))
     // At once, or the very beginning of the film would flash by.
     if from > 0.0 { Av.seek(p.player, moment(from), moment(0.0), moment(0.0)) }
@@ -434,9 +466,10 @@ priv fn MacPlayer.ahead_of(p: MacPlayer, at: f64) -> f64 needs { Av, mackit.base
 }
 
 /// Lets go of the film and of all that belongs to it.
-fn MacPlayer.close(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
+fn MacPlayer.close(mut p: MacPlayer) needs { Native } {
     Av.pause(p.player)
     p.let_sleep()
+    p.stop_words()
     Av.remove_output(p.item, p.output)
     Av.replace(p.player, .None)
     if p.shown is .Some(b) { mackit.base.Cf.release(b) }

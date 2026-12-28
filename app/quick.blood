@@ -1,0 +1,404 @@
+/// The quick search: a bar that comes over any app with a key, finds a film, a show or an episode while one types, and plays it with Return.
+/// Here is what it knows and what each key does to it. Where it finds is in `core/finding.blood`, and `view/quick.blood` draws it.
+namespace bloodstream
+
+/// One line of what was found, or of what somebody can go on with.
+pub struct Answer {
+    pub title: bloodstream.core.Title
+    /// The episode that was meant, when one was.
+    pub episode: Option<bloodstream.core.Named> = .None
+    /// Who is in it, when it was found by that.
+    pub person: str = ""
+    /// Where somebody stopped in it, and what comes next there, as Home has it.
+    pub begun: Option<bloodstream.core.Watch> = .None
+    pub next: Option<Onward> = .None
+    pub score: u32 = 0
+}
+
+pub struct Bar {
+    pub open: bool = false
+    /// Where it is, and since when. The display is the one with the pointer.
+    pub at: Option<bloodstream.window.Rect> = .None
+    pub opened: u64 = 0
+    /// It had the keys. Once it loses them it goes.
+    pub had_keys: bool = false
+    pub typed: ui.TextField = ui.TextField {}
+    pub answers: Vec<Answer> = []
+    /// The line that Return plays, and the first one that shows.
+    pub pick: u64 = 0
+    pub from: u64 = 0
+    /// Somebody took the pick there, so it stays on that answer when others come.
+    pub moved: bool = false
+    /// What the add-ons say, and when they are asked: once nobody types for a moment.
+    pub asked: Vec<Row> = []
+    pub words: str = ""
+    pub ask_at: Option<u64> = .None
+    /// What it looks in: the lists of the add-ons, see `catalog.blood`, and what the app has seen besides, with the library.
+    pub catalog: bloodstream.core.Finder = bloodstream.core.Finder.new([])
+    pub own: bloodstream.core.Finder = bloodstream.core.Finder.new([])
+    pub reading: bool = false
+    pub has_read: bool = false
+    pub read_at: u64 = 0
+    /// So many times in a row the add-ons had enough of being asked.
+    pub rests: u32 = 0
+    /// The shows whose episodes were asked for here, all that can be found in them, which ones were asked for and have not come, and those
+    /// that had nothing. See `quick_shows.blood`.
+    pub shows: Vec<bloodstream.core.Detail> = []
+    pub told: bloodstream.core.Finder = bloodstream.core.Finder.new([])
+    pub sought: Set<str> = Set.new()
+    pub silent: Set<str> = Set.new()
+    pub shows_asked: u64 = 0
+    /// The show that plays once its episodes are here, and what the bar says about that.
+    pub waits: Option<bloodstream.core.Title> = .None
+    pub said: str = ""
+    /// Its posters: those on the graphics card for its window, and those that stay.
+    pub pictures: Pictures = Pictures {}
+    pub small: Small = Small {}
+    /// What somebody goes on with, as it was when the bar came.
+    pub going: Vec<Onward> = []
+    /// For whoever measures: how long it took until one could type, when the last letter came, and how long until all posters were there.
+    pub ready_after: u64 = 0
+    pub typed_at: u64 = 0
+    pub settled_after: u64 = 0
+    /// Settings wait for the keys that shall call it, and why the last ones would not do.
+    pub listens: bool = false
+    pub trouble: str = ""
+    /// macOS lets the keys that are chosen call it. They may be another app's.
+    pub called: bool = false
+    /// The window with the pages is closed, and Bloodstream waits to be called.
+    pub away: bool = false
+    /// macOS has not said yet whether somebody opened it by hand. The window waits for that until then at most.
+    pub opens_by: Option<u64> = .None
+    /// The bar comes with this turn, and has to get the keys.
+    pub fresh: bool = false
+    /// How far the wheel turned since the last line.
+    pub rolled: f32 = 0.0
+}
+
+/// What one does with it, and with its settings.
+pub enum Ask {
+    /// The key, which also puts it away again, or the menu, which only brings it.
+    Call
+    Come
+    Close
+    /// It is there, so its field gets the keys.
+    Ready
+    /// It has the keys now, or not any more.
+    Keys(bool)
+    Typed(ui.FieldChange)
+    /// To the next line, or to the one before.
+    Step(bool)
+    /// The pointer moved over a line.
+    Point(u64)
+    /// The wheel turned so many points.
+    Roll(f32)
+    Press(u64)
+    PressPicked
+    /// To the page of what is picked, in the large window.
+    Open
+    /// The first Escape empties the field, and the next one puts it away.
+    Escape
+    Switch
+    SwitchSign
+    SwitchLogin
+    Listen
+    Take(bloodstream.core.Shortcut)
+    Unlisten
+}
+
+/// So many lines show at once, and no more than so many are there.
+pub const QUICK_LINES: u64 = 7
+/// The wheel goes on by a line after so many points.
+priv const ROLLED: f32 = 40.0
+priv const MOST_ANSWERS: u64 = 40
+/// The add-ons are asked once nobody has typed for so long, and never for a single letter.
+priv const TYPING_NS: u64 = 200_000_000
+/// How much nearer something is that somebody is in the middle of, or that is in the library.
+priv const BEGUN: u32 = 70
+priv const KEPT: u32 = 35
+/// What an add-on found for reasons of its own, such as a name in another language, comes after all else.
+priv const TRUSTED: u32 = 140
+/// A title that no list has is one that few people look for. It gives way to a famous episode of the same name, and to who is in a film.
+priv const UNLISTED: u32 = 360
+/// More so with a year: many things are called like one, and somebody mostly wants what came out then.
+priv const UNLISTED_YEAR: u32 = 650
+/// From here on a name is just what was typed.
+priv const JUST_THAT: u32 = 980
+/// An episode by its number, when what was typed is a part of a name as well: "star wars episode 4".
+priv const DOUBTED: u32 = 400
+
+pub fn App.hear_quick(mut a: App, ask: Ask) {
+    match ask {
+        .Call => if a.bar.open { a.close_bar() } else { a.open_bar() }
+        .Come => if !a.bar.open { a.open_bar() }
+        .Close => a.close_bar()
+        .Ready => a.bar.ready_after = a.now - a.bar.opened
+        .Keys(here) => if here { a.bar.had_keys = true } else if a.bar.had_keys { a.close_bar() }
+        .Typed(c) => {
+            let was = a.bar.typed.value.trim()
+            let _ = a.bar.typed.apply_change(c)
+            if a.bar.typed.value.trim() != was { a.type_quickly() }
+        }
+        .Step(on) => {
+            let last = a.bar.answers.len().saturating_sub(1)
+            a.bar.pick = if on { if a.bar.pick >= last { 0 } else { a.bar.pick + 1 } } else if a.bar.pick == 0 { last } else { a.bar.pick - 1 }
+            a.bar.moved = true
+            a.bar.waits = .None
+            a.bar.said = ""
+            a.show_picked()
+        }
+        .Point(i) => if i < a.bar.answers.len() { a.bar.pick = i; a.bar.moved = true }
+        .Roll(by) => {
+            a.bar.rolled += by
+            let last = a.bar.answers.len().saturating_sub(QUICK_LINES)
+            while a.bar.rolled.abs() >= ROLLED {
+                let down = a.bar.rolled > 0.0
+                a.bar.rolled += if down { -ROLLED } else { ROLLED }
+                a.bar.from = if down { std.num.min(a.bar.from + 1, last) } else { a.bar.from.saturating_sub(1) }
+            }
+            // What is picked can be seen.
+            let pick = std.num.clamp(a.bar.pick, a.bar.from, a.bar.from + QUICK_LINES - 1)
+            if pick != a.bar.pick && pick < a.bar.answers.len() { a.bar.pick = pick; a.bar.moved = true }
+        }
+        .Press(i) => a.play_answer(i)
+        .PressPicked => a.play_answer(a.bar.pick)
+        .Open => if a.bar.pick < a.bar.answers.len() {
+            let t = a.bar.answers[a.bar.pick].title.clone()
+            a.close_bar()
+            // Whoever wants to read about another title keeps the film.
+            if a.shows_film() { a.take_float(true) }
+            a.show_pages()
+            a.hear(.Open(t))
+        }
+        .Escape => if a.bar.typed.value.is_empty() { a.close_bar() } else { a.bar.typed = ui.TextField {}; a.type_quickly() }
+        .Switch => {
+            a.settings.quick.on = !a.settings.quick.on
+            a.bar = Bar {}
+            // Without it nobody could call an app that opened with no window.
+            if !a.settings.quick.on && a.settings.quick.at_login { a.hear_quick(.SwitchLogin) }
+            a.save_settings()
+        }
+        .SwitchSign => { a.settings.quick.in_bar = !a.settings.quick.in_bar; a.save_settings() }
+        .SwitchLogin => { a.settings.quick.at_login = !a.settings.quick.at_login; a.orders.push(.AtLogin(a.settings.quick.at_login)); a.save_settings() }
+        .Listen => { a.bar.listens = !a.bar.listens; a.bar.trouble = "" }
+        .Take(s) => {
+            a.bar.trouble = s.trouble()
+            if !a.bar.trouble.is_empty() { return }
+            a.bar.listens = false
+            a.settings.quick.shortcut = s.clone()
+            a.save_settings()
+        }
+        .Unlisten => { a.bar.listens = false; a.bar.trouble = "" }
+    }
+}
+
+priv fn App.open_bar(mut a: App) {
+    if !a.has_quick() { return }
+    a.bar.open = true
+    a.bar.opened = a.now
+    a.bar.at = .None
+    a.bar.fresh = true
+    a.bar.rolled = 0.0
+    a.bar.had_keys = false
+    a.bar.typed = ui.TextField {}
+    a.bar.going = a.onward()
+    a.bar.small.forget_missing()
+    a.bar.silent = Set.new()
+    // What the pages show is there too, and the library, which is the person's own.
+    let all = [bloodstream.core.Card { title: e.title.clone() } for e in a.library.entries]
+    for list in [a.films.clone(), a.shows.clone(), a.live.clone()] { if list is .Some(r) { for t in r.titles { all.push(bloodstream.core.Card { title: t.clone() }) } } }
+    for r in a.rows { for t in r.titles { all.push(bloodstream.core.Card { title: t.clone() }) } }
+    a.bar.own = bloodstream.core.Finder.new(move all)
+    a.type_quickly()
+}
+
+pub fn App.close_bar(mut a: App) {
+    a.bar.open = false
+    a.bar.at = .None
+    a.bar.answers = []
+    a.bar.asked = []
+    a.bar.words = ""
+    a.bar.ask_at = .None
+    a.bar.waits = .None
+    a.bar.said = ""
+    // They were on the graphics card for a window that is gone now.
+    a.bar.pictures = Pictures {}
+}
+
+/// Something else is typed: what is here already answers at once, and the add-ons a moment later.
+priv fn App.type_quickly(mut a: App) {
+    a.bar.pick = 0
+    a.bar.from = 0
+    a.bar.moved = false
+    a.bar.typed_at = a.now
+    a.bar.settled_after = 0
+    a.bar.shows_asked = 0
+    a.bar.waits = .None
+    a.bar.said = ""
+    let words = bloodstream.core.Query.read(a.bar.typed.value).said()
+    a.bar.asked = []
+    a.bar.words = words.clone()
+    a.bar.ask_at = if words.len() < 2 { .None } else { .Some(a.now + TYPING_NS) }
+    a.look_quickly()
+}
+
+/// Asks every add-on that searches, whatever kind of title it has, once it is time.
+pub fn App.tend_bar(mut a: App) {
+    if a.bar.open { a.ask_shows() }
+    if !a.bar.open || !(a.bar.ask_at is .Some(at) && a.now >= at) { return }
+    a.bar.ask_at = .None
+    let asked = bloodstream.sources.Asked { search: a.bar.words.clone() }
+    for kind in [bloodstream.core.Kind.Movie, .Series, .Tv, .Events, .Sports] {
+        for l in move a.lists(kind) {
+            if !l.searches { continue }
+            a.jobs.push(.List { spot: .Quick, list: l.clone(), asked: asked.clone() })
+            a.bar.asked.push(Row { name: "", list: l, asked: asked.clone() })
+        }
+    }
+}
+
+/// Finds what fits what is typed, out of everything that is here. With nothing typed it is what somebody can go on with.
+pub fn App.look_quickly(mut a: App) {
+    if !a.bar.open { return }
+    let held: Option<Answer> = if a.bar.moved && a.bar.pick < a.bar.answers.len() { .Some(a.bar.answers[a.bar.pick].clone()) } else { .None }
+    let q = bloodstream.core.Query.read(a.bar.typed.value)
+    let all: Vec<Answer> = []
+    if q.is_empty() {
+        for o in a.bar.going { if o.plays() { all.push(Answer { title: o.title.clone() }) } }
+        for t in a.library.saved() { if !all.any({ x => x.title.id == t.id }) { all.push(Answer { title: t.clone() }) } }
+    } else {
+        let less = if q.is_year() { UNLISTED_YEAR } else { UNLISTED }
+        let plain = bloodstream.core.Query.literal(a.bar.typed.value)
+        if q.loose { a.look_here(mut all, plain, 0) }
+        a.look_here(mut all, q, if all.is_empty() { 0 } else { DOUBTED })
+        let named = all.any({ x => q.names(x.title) })
+        for r in a.bar.asked {
+            for i in 0..r.titles.len() {
+                let t = r.titles[i].clone()
+                let whole = if q.loose { plain.fits(t) } else { 0 }
+                // With "s5e14" somebody means a show.
+                if q.code is .Some(_) && !(t.kind is .Series) && whole == 0 { continue }
+                let fits = std.num.max(q.fits(t), whole)
+                named = named || q.names(t)
+                // Of a show that nobody here knows more of yet, add-ons name an episode like this.
+                let episode: Option<bloodstream.core.Named> = if q.names(t) && q.code is .Some((season, number)) && season > 0 && number > 0 && a.show_known(t.id) is .None { .Some(bloodstream.core.Named { id: "${t.id}:$season:$number", season, number }) } else { .None }
+                join(mut all, Answer { title: t, episode, score: if fits > less { std.num.min(fits, JUST_THAT) - less } else { TRUSTED.saturating_sub(i.to_u32()) } })
+            }
+        }
+        for x in mut all { if a.library.entry(x.title.id) is .Some(i) { x.score += if a.library.entries[i].is_begun() { BEGUN } else { KEPT } } }
+        // What only an add-on knows a reason for is of no use beside what was named.
+        if named { all = [x.clone() for x in all if x.score > TRUSTED] }
+        // Nor is a show of nearly that name, once the episode is here.
+        if q.code is .Some(_) && all.any({ x => x.episode is .Some(e) && !e.name.is_empty() && q.names(x.title) }) { all = [x.clone() for x in all if !(x.episode is .Some(e) && e.name.is_empty())] }
+        // Of two that fit as well as each other the one comes first that its add-on names first.
+        let places = [(all[n].score, a.place_of(all[n].title.id), n) for n in 0..all.len()]
+        places.sort_by { x, y => if x.0 != y.0 { y.0.cmp(x.0) } else if x.1 != y.1 { x.1.cmp(y.1) } else { x.2.cmp(y.2) } }
+        all = [all[p.2].clone() for p in places]
+        if q.code is .None { a.spread_show(mut all, q) }
+    }
+    all.truncate(MOST_ANSWERS)
+    for x in mut all {
+        if x.episode is .Some(n) { if a.library.entry(x.title.id) is .Some(i) { x.begun = begun_in(a.library.entries[i], n) } } else if a.bar.going.find_index({ o => o.title.id == x.title.id }) is .Some(i) {
+            let o = a.bar.going[i].clone()
+            if !o.watch.finished { x.begun = .Some(o.watch.clone()) }
+            x.next = .Some(o)
+        }
+    }
+    a.bar.answers = all
+    a.bar.pick = if held is .Some(h) && a.bar.answers.find_index({ x => x.is_like(h) }) is .Some(i) { i } else if a.bar.moved { std.num.min(a.bar.pick, a.bar.answers.len().saturating_sub(1)) } else { 0 }
+    a.show_picked()
+}
+
+priv fn answer_of(f: bloodstream.core.Finder, h: bloodstream.core.Hit) -> Answer {
+    let c: view bloodstream.core.Card = f.cards[h.card]
+    Answer { title: c.title.clone(), episode: match h.episode { .Some(i) => .Some(c.episodes[i].clone()), .None => .None }, person: match h.person { .Some(i) => c.people[i].clone(), .None => "" }, score: h.score }
+}
+
+/// What the lists have, the pages and the library, and the shows that were asked about, each as well as it fits, but `less`.
+priv fn App.look_here(a: App, mut all: Vec<Answer>, q: bloodstream.core.Query, less: u32) {
+    let found = [answer_of(a.bar.catalog, h) for h in a.bar.catalog.find(q)]
+    for h in a.bar.own.find(q) { found.push(answer_of(a.bar.own, h)) }
+    for h in a.bar.told.find(q) {
+        // These stand in the order in which their add-ons happened to answer, which says nothing about them.
+        let x = answer_of(a.bar.told, h)
+        x.score -= bloodstream.core.wanted(h.card)
+        found.push(x)
+    }
+    for x in move found { x.score = x.score.saturating_sub(less); join(mut all, x) }
+}
+
+/// Where a title stands in what the add-ons answered, and before all of it when they did not name it.
+priv fn App.place_of(a: App, id: str) -> u64 {
+    for r in a.bar.asked { if r.titles.find_index({ t => t.id == id }) is .Some(i) { return i + 1 } }
+    0
+}
+
+/// Whether both would play the same.
+fn Answer.is_like(x: Answer, y: Answer) -> bool { x.title.id == y.title.id && match x.episode { .Some(e) => y.episode is .Some(o) && o.id == e.id, .None => y.episode is .None } }
+
+/// Each is there once, as well as it fits anywhere.
+priv fn join(mut all: Vec<Answer>, move one: Answer) {
+    if all.find_index({ x => x.is_like(one) }) is .Some(i) { all[i].score = std.num.max(all[i].score, one.score) } else { all.push(one) }
+}
+
+/// Where somebody stopped in an episode.
+priv fn begun_in(e: bloodstream.core.Entry, n: bloodstream.core.Named) -> Option<bloodstream.core.Watch> {
+    let at = e.watches.find_index({ w => w.video == n.id })?
+    let w = e.watches[at].clone()
+    if w.is_begun() && !w.finished { .Some(w) } else { .None }
+}
+
+/// The line that is picked is one of those that show.
+priv fn App.show_picked(mut a: App) {
+    if a.bar.pick < a.bar.from { a.bar.from = a.bar.pick }
+    if a.bar.pick >= a.bar.from + QUICK_LINES { a.bar.from = a.bar.pick + 1 - QUICK_LINES }
+    a.bar.from = std.num.min(a.bar.from, a.bar.answers.len().saturating_sub(QUICK_LINES))
+}
+
+/// What Return does to an answer: it goes on where somebody stopped, or begins, and of a show that was seen up to here comes the next
+/// episode. As with every other Play, the settings say in which quality, and from where.
+/// Nothing as long as nobody knows the episodes of a show.
+pub fn App.answer_plays(a: App, x: Answer) -> Option<Msg> {
+    let t = x.title.clone()
+    if x.episode is .Some(e) { return .Some(.Play { title: t, video: e.id.clone() }) }
+    if x.next is .Some(o) && !(o.press() is .PlayOn(_)) { return .Some(o.press()) }
+    if !(t.kind is .Series) { let video = t.id.clone(); return .Some(.Play { title: t, video }) }
+    let d = a.show_known(t.id)?
+    // When the next one is not out yet, its page says when it comes.
+    .Some(if a.begin_with(d) is .Some(i) { .Play { title: t, video: d.episodes[i].id.clone() } } else { .Open(t) })
+}
+
+fn App.play_answer(mut a: App, i: u64) {
+    if i >= a.bar.answers.len() { return }
+    let .Some(m) = a.answer_plays(a.bar.answers[i]) else { a.bar.pick = i; a.wait_for_show(a.bar.answers[i].title.clone()); return }
+    a.close_bar()
+    a.show_pages()
+    // A page is under the film that plays now.
+    if m is .Open(_) && a.is_watching() { a.close_film() }
+    a.hear(m)
+}
+
+// ---- with no window
+
+/// Whether Settings take the next keys.
+pub fn App.listens(a: App) -> bool { a.bar.listens && a.page == .Section(.Settings) && !a.shows_film() }
+
+/// Whether Bloodstream stays when its window is closed. Only while there is a way to call it back.
+pub fn App.stays(a: App) -> bool { a.has_quick() && (a.bar.called || a.settings.quick.in_bar) }
+
+/// Before macOS said how it was opened there is no window: at login none shall flash up. When it says nothing, the window comes anyway.
+pub fn App.open_quietly(mut a: App) { if a.has_quick() && a.settings.quick.at_login { a.bar.away = true; a.bar.opens_by = .Some(a.now + 1_000_000_000) } }
+
+/// macOS said it.
+pub fn App.take_opening(mut a: App, quietly: bool) {
+    let waited = std.mem.take(mut a.bar.opens_by) is .Some(_)
+    if quietly { a.bar.away = a.has_quick() } else if waited { a.show_pages() }
+}
+
+/// The large window goes, and Bloodstream waits to be called.
+pub fn App.go_away(mut a: App) {
+    a.float.shut = false
+    a.bar.away = true
+    a.bar.listens = false
+    a.fill_screen(false)
+}

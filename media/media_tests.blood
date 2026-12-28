@@ -136,6 +136,22 @@ test "subtitles as people write them" {
 
 test "a file from before UTF-8" { assert read_subtitles(b"1\n00:00:01,000 --> 00:00:02,000\ncaf\xE9\n")[0].text == "café" }
 
+test "files of other kinds are read too: ASS, and what Windows calls Unicode, whole or damaged" {
+    let ass = "[Script Info]\nTitle: x\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:05.00,0:00:06.50,Default,,0,0,0,,Later\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\i1}Well,\\Nyes\nDialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\p1}m 0 0 l 10 10\nDialogue: 0,0:00\n"
+    assert read_subtitles(ass) == [Line { from: 1.0, to: 2.5, text: "Well,\nyes" }, Line { from: 5.0, to: 6.5, text: "Later" }]
+    let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\nسلام 🎬\r\n"
+    for big in [false, true] {
+        let bytes: Vec<u8> = if big { [0xFE, 0xFF] } else { [0xFF, 0xFE] }
+        for c in srt.chars() {
+            let n = c
+            let units: Vec<u32> = if n < 0x1_0000 { [n] } else { [0xD800 + ((n - 0x1_0000) >> 10), 0xDC00 + ((n - 0x1_0000) & 0x3FF)] }
+            for unit in units { let (high, low) = ((unit >> 8).to_u8(), (unit & 255).to_u8()); if big { bytes.push(high); bytes.push(low) } else { bytes.push(low); bytes.push(high) } }
+        }
+        assert read_subtitles(bytes)[0].text == "سلام 🎬"
+        for cut in 0..bytes.len() { assert read_subtitles(bytes[..cut]).len() <= 1 }
+    }
+}
+
 test "subtitles from inside a film" {
     let l = line_from_frame("S_TEXT/ASS", "4,0,Default,,0,0,0,,{\\i1}Well,\\Nyes", 1.0, 2.0)
     assert l is .Some(line) && line.text == "Well,\nyes"

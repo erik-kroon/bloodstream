@@ -19,10 +19,6 @@ pub struct Manifest { pub addon: bloodstream.core.Addon, pub lists: Vec<Shown> }
 @derive(Eq)
 pub struct Asked { pub genre: str = "", pub search: str = "", pub skip: u32 = 0 }
 
-/// Subtitles that an add-on has for a film.
-@derive(Eq)
-pub struct Caption { pub language: str, pub url: str, pub name: str = "" }
-
 pub fn manifest_url(base: str) -> str { "$base/manifest.json" }
 
 pub fn list_url(list: Shown, asked: Asked) -> str {
@@ -152,6 +148,27 @@ pub fn read_detail(body: [u8]) -> bloodstream.core.Detail fails { Trouble } {
     d
 }
 
+/// So many of those who are in it are kept at most: whoever is named after them hardly anybody looks for.
+priv const MOST_PEOPLE: u64 = 12
+
+/// The titles of a list with all that they can be found by, where the add-on says that much: who is in them and who made them, either as
+/// names or as links, and what the episodes are called.
+pub fn read_cards(body: [u8]) -> Vec<bloodstream.core.Card> fails { Trouble } {
+    let c = std.json.Cursor.new(body)
+    check_object(c)?
+    let out: Vec<bloodstream.core.Card> = []
+    each(c, "metas") { m => if read_title(m) is .Some(title) {
+        let named = texts(m, "cast")
+        named.append_move(texts(m, "director"))
+        each(m, "links") { l => if std.text.lower(said(l, "category")) is "cast" | "actor" | "actors" | "director" | "directors" { named.push(said(l, "name")) } }
+        let d = bloodstream.core.Detail { title }
+        for p in named { if !p.is_empty() && d.cast.len() < MOST_PEOPLE && !d.cast.contains(p) { d.cast.push(p.clone()) } }
+        each(m, "videos") { v => if read_episode(v) is .Some(e) { d.episodes.push(e) } }
+        out.push(d.card())
+    } }
+    out
+}
+
 priv fn read_episode(v: std.json.Cursor) -> Option<bloodstream.core.Episode> {
     let id = said(v, "id")
     if id.is_empty() { return .None }
@@ -200,7 +217,7 @@ priv fn read_stream(from: str, s: std.json.Cursor) -> Option<bloodstream.core.So
     if facts.container is .Unknown && !is_torrent { facts.container = bloodstream.core.Container.from_name(url.split("#")[0].split("?")[0]) }
     let trackers = [t[8..].clone() for t in texts(s, "sources") if t.starts_with("tracker:")]
     let file: Option<u32> = match (try s.opt_u64("fileIdx")) { .Ok(.Some(n)) => .Some(n.to_u32()), _ => .None }
-    let out = bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), bytes: size, facts }
+    let out = bloodstream.core.Source { name, from: from.clone(), hash: if is_torrent { hash } else { "" }, file, file_name, url: if is_torrent { "" } else { url }, trackers, seeders: marked_seeders(about), bytes: size, facts, captions: [bloodstream.core.Caption { own: true, ..c.clone() } for c in captions_in(s, MOST_WITH_ONE)] }
     // Only to an address is anything said.
     if !is_torrent { for (key, value) in extra { out.say(key, value) } }
     .Some(out)
@@ -229,13 +246,23 @@ priv fn after(s: str, mark: str) -> Option<str> {
     if words.is_empty() { .None } else { .Some(words[0].clone()) }
 }
 
-pub fn read_captions(body: [u8]) -> Vec<Caption> fails { Trouble } {
+pub fn read_captions(body: [u8]) -> Vec<bloodstream.core.Caption> fails { Trouble } {
     let c = std.json.Cursor.new(body)
     check_object(c)?
-    let out: Vec<Caption> = []
+    captions_in(c, std.u64.MAX)
+}
+
+/// So many subtitles one source can bring along. There can be hundreds of sources.
+priv const MOST_WITH_ONE: u64 = 60
+
+/// The subtitles that an answer or a source has. Some say the language as a code, some by its name, and some only in what they call them.
+priv fn captions_in(c: std.json.Cursor, most: u64) -> Vec<bloodstream.core.Caption> {
+    let out: Vec<bloodstream.core.Caption> = []
     each(c, "subtitles") { s =>
-        let one = Caption { language: said(s, "lang"), url: said(s, "url"), name: said(s, "subtitleFileName") }
-        if one.url.starts_with("https://") && !one.language.is_empty() { out.push(one) }
+        let (language, label) = (first_said(s, "lang", "language"), first_said(s, "label", "name"))
+        let one = bloodstream.core.Caption { language: if language.is_empty() { label.clone() } else { language }, url: said(s, "url"), name: first_said(s, "subtitleFileName", "title") }
+        if one.name.is_empty() && label != one.language { one.name = label }
+        if out.len() < most && one.url.starts_with("https://") && !one.language.is_empty() && !out.any({ o => o.url == one.url }) { out.push(one) }
     }
     out
 }

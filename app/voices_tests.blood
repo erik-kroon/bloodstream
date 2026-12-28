@@ -1,0 +1,97 @@
+/// The sounds of a film, whether they are inside an address, in a file, or only in another source.
+namespace bloodstream
+
+priv fn voice(place: u64, language: str, name: str) -> bloodstream.player.Track { bloodstream.player.Track { place, language: language.clone(), name: name.clone() } }
+
+/// A film from an address, in which the player found these. The first one plays by itself.
+priv fn address_with(sounds: [bloodstream.player.Track], words: [bloodstream.player.Track], speech: str) -> App {
+    let a = started()
+    a.settings.speech = speech.clone()
+    a.hear(.Play { title: film(), video: FILM })
+    a.land(.Streams { base: asked(a), video: FILM, sources: [from_address("Film 1080p", "https://web/film.m3u8")] })
+    begins(mut a, (1920, 1080))
+    a.follow(.Playing, 100.0, 6000.0)
+    a.jobs = []
+    a.take_found(bloodstream.player.Found { sounds: sounds.to_vec(), words: words.to_vec() })
+    a
+}
+
+priv fn hears(a: App) -> u64 { match a.watch[0].playable { .Some(p) => p.sound, .None => 99 } }
+
+test "an address plays in the person's language, and another sound is there at once, without opening it again" {
+    let dub = [voice(0, "", "Original"), voice(1, "fa", "Persian dub")]
+    let a = address_with(dub, [voice(0, "en", ""), voice(1, "fas", "")], "per")
+    assert hears(a) == 1 && a.watch[0].captions == .Inside(0)
+    let n = a.watch[0].try_number
+    a.hear(.PickSound(0))
+    assert hears(a) == 0 && a.watch[0].stage == .Playing && a.watch[0].try_number == n && !a.jobs.any({ j => j is .Open { .. } })
+    // A sound without a language is known again by its name, in the next episode too.
+    a.take_found(bloodstream.player.Found { sounds: [voice(0, "fa", ""), voice(1, "", "Original")] })
+    assert hears(a) == 1
+    // Nobody is given the voice for the blind or a commentary without asking.
+    let described = bloodstream.player.Track { described: true, ..voice(1, "eng", "") }
+    assert hears(address_with([voice(0, "ger", ""), described, voice(2, "eng", "Commentary"), voice(3, "en", "")], [], "eng")) == 3
+    // Where nothing fits, the usual one plays.
+    assert hears(address_with(dub, [], "spa")) == 0
+}
+
+test "what macOS wrote by listening comes on only when somebody asks, and is then kept for the title" {
+    let words = [voice(0, "zh", "Chinese"), bloodstream.player.Track { made: true, ..voice(1, "en-US", "") }]
+    let a = address_with([], words, "eng")
+    assert a.watch[0].captions == .Off
+    a.hear(captions_switch(a, a.watch[0]))
+    assert a.watch[0].captions == .Inside(1)
+    a.watch[0].captions = .Off
+    a.choose_captions()
+    assert a.watch[0].captions == .Inside(1)
+    // Words that somebody wrote go before it.
+    a.watch[0].captions = .Off
+    a.offer_more([from_addon("eng")])
+    assert a.watch[0].captions == .Outside(0)
+}
+
+test "of the subtitles inside an address a Mac reads one, on their own time, and the others are in files" {
+    let a = address_with([], [voice(0, "en", ""), voice(1, "fa", "")], "eng")
+    a.settings.under = "per"
+    a.offer_more([from_addon("per")])
+    if !WHOLE {
+        assert both_on(a) == (.Inside(0), .Outside(0)) && a.under_rows() == [.Outside(0)]
+        a.hear(.ShiftWords(0.25))
+        assert a.watch[0].shift == 0.0 && a.notice.contains("file of their own")
+    }
+    // The other way round the one inside is the second, and the player is told to read it.
+    a.hear(.PickCaptions(.Outside(0)))
+    a.hear(.PickUnder(.Inside(0)))
+    assert both_on(a) == (.Outside(0), .Inside(0)) && wanted_tracks(a).words is .None && wanted_tracks(a).under == .Some(0)
+}
+
+test "what the player finds in a film from a torrent is not taken for its tracks, which the relay knows" {
+    let a = film_with([text(3, "eng")], [])
+    a.take_found(bloodstream.player.Found { sounds: [voice(0, "fa", "")] })
+    assert a.watch[0].playable is .Some(p) && p.captions.len() == 1 && p.sounds.is_empty()
+    // Neither is what the relay repacks from an address: macOS gets only the sound that was picked, and the relay knows them all.
+    let b = address_with([], [], "eng")
+    b.watch[0].playable = .Some(bloodstream.relay.Playable { key: "web1", url: "http://127.0.0.1:9/web1/film.m3u8", sound: 1, sounds: [bloodstream.relay.Choice { number: 1, language: "eng" }, bloodstream.relay.Choice { number: 2, language: "per" }] })
+    b.take_found(bloodstream.player.Found { sounds: [voice(0, "", "")] })
+    assert b.watch[0].playable is .Some(p) && p.sounds.len() == 2 && p.sound == 1
+    b.hear(.PickSound(2))
+    assert b.jobs.any({ j => j is .Open { sound: .Some(2), .. } })
+}
+
+test "a dub that only another source has is offered, opens there, and is kept for the title" {
+    let a = film_with([], [])
+    let (dub, seen) = (source("Film 1080p French", "b"), source("Film 720p French CAM", "c"))
+    a.watch[0].sources.push(dub.clone())
+    a.watch[0].sources.push(seen)
+    assert a.heard_elsewhere() == ["fre"]
+    a.jobs = []
+    a.hear(.HearIn("fre"))
+    assert opened(a.jobs) is .Some((name, _)) && name == dub.name && a.library.sound(FILM) == "fre"
+    // It has it now, and what did not play is not offered.
+    a.watch[0].stage = .Playing
+    assert !a.heard_elsewhere().contains("fre")
+    let b = film_with([], [])
+    b.watch[0].sources.push(dub.clone())
+    b.watch[0].failed.push(dub.key())
+    assert b.heard_elsewhere().is_empty()
+}
