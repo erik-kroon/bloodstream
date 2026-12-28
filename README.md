@@ -37,7 +37,7 @@ This page describes the newest code. The download is version 0.1.7, and this cam
 
 - **What a debrid service has already is marked “Cached”,** and Play takes it first.
 - **Take something out of Continue Watching** without marking it as seen.
-- **Your Stremio library,** if you sign in to Stremio in Settings. It is not tried with a real account yet.
+- **Your Stremio library,** if you sign in to Stremio in Settings.
 - **An MKV at a web address plays on a Mac,** as those of a debrid service are.
 - **Films in H.265 that only had sound have their picture too:** some MP4s name it in a way that macOS does not take.
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
