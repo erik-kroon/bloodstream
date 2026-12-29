@@ -387,7 +387,7 @@ priv fn film_keys(a: App, w: Watching, next: bool, mut v: ui.View<Msg>) {
     v.key(.Left, shift, .Skip(-60.0))
     v.key(.Right, shift, .Skip(60.0))
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
-    if w.captions != .Off { v.key(.Char { ch: '[' }, plain, .ShiftWords(-0.25)); v.key(.Char { ch: ']' }, plain, .ShiftWords(0.25)) }
+    if w.captions != .Off { v.key(.Char { ch: '[' }, plain, .ShiftWords(-SHIFT_STEP)); v.key(.Char { ch: ']' }, plain, .ShiftWords(SHIFT_STEP)) }
     v.key(.Left, ui.Mods { opt: true }, .Chapter(false))
     v.key(.Right, ui.Mods { opt: true }, .Chapter(true))
     // There is one offer at a time at most, and Return takes it.

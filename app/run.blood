@@ -282,6 +282,7 @@ priv fn after_turn(mut a: App, mut r: ui.app.Runner<Win, Msg>, lanes: Lanes, han
     let (try_number, hash) = if a.is_watching() { (a.watch[0].try_number, match a.watch[0].source { .Some(s) => s.hash.clone(), .None => "" }) } else { (0u64, "") }
     hands.tell(try_number, hash)
     a.listen_on()
+    a.tend_matching()
     hands.tell_listen(if a.is_watching() && a.watch[0].captions is .Made(_) { a.watch[0].making.round } else { 0 })
     hands.tell_beam(a.wants_beam())
     a.tell_kept(hands)

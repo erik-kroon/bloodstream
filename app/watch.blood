@@ -436,6 +436,7 @@ pub fn App.pick_captions(mut a: App, which: Captions) {
     a.watch[0].said = ""
     a.watch[0].menu = .Closed
     a.watch[0].making = Making {}
+    a.watch[0].matching = Matching {}
     if which is .Made(_) { a.make_captions() }
     a.change_words_there(false)
 }

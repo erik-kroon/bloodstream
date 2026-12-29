@@ -103,7 +103,7 @@ While a film plays:
 | W | watch together: copy an invite, or copy it again |
 | N, Shift-N | the next episode, and the one before |
 | Command-Z | back to where a far jump began, and there again |
-| [ and ] | the subtitles a quarter of a second sooner, or later |
+| [ and ] | the subtitles a tenth of a second sooner, or later. The menu has the same, and matches them to the sound |
 | X | not the next episode, while its card is there |
 | P | picture in picture, and Escape or P there to come back. On the pages, Command-P |
 | Command-, and 1 to 4 | that page, with the film in picture in picture |

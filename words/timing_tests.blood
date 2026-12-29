@@ -1,0 +1,80 @@
+/// Lines that come too soon or too late are put where their words are said, by what was heard around there: also when some of it was
+/// misheard, and never by a guess.
+namespace bloodstream.words
+
+/// What is said in a film, and from when to when.
+priv const SCRIPT: [(f64, f64, str); 9] = [
+    (100.0, 102.0, "They’re coming to get you, Barbara."), (102.6, 104.1, "Stop it! You’re ignorant."), (106.2, 108.9, "There’s nobody in this old cemetery but us."),
+    (111.0, 113.2, "Do you remember when we were small?"), (114.0, 117.0, "I was hiding behind that tree\nand Grandfather shook his fist."), (120.4, 122.8, "He said: boy, you will be damned."),
+    (125.0, 127.5, "We should be on the road by eight o’clock."), (130.1, 131.6, "Hand me the wreath."), (133.0, 135.8, "Praying is for church, come on."),
+]
+
+/// Its lines, `late` seconds too late.
+priv fn lines_late(late: f64) -> Vec<bloodstream.media.Line> { [bloodstream.media.Line { from: s.0 + late, to: s.1 + late, text: s.2.clone() } for s in SCRIPT] }
+
+/// What a model writes of it: each word takes as long as the others in its line. Words in `wrong` it hears as the word beside them.
+priv fn heard_words(wrong: [(str, str)]) -> Vec<Word> {
+    let out: Vec<Word> = []
+    for (from, to, text) in SCRIPT {
+        let all = std.text.split_whitespace(text)
+        let each = (to - from) / all.len().to_f64()
+        for i in 0..all.len() {
+            let said = all[i].clone()
+            for (a, b) in wrong { if said == a { said = b.clone() } }
+            if !said.is_empty() { out.push(Word { from: from + each * i.to_f64(), to: from + each * (i + 1).to_f64(), text: said }) }
+        }
+    }
+    out
+}
+
+/// By how much it moves them, or -999 when it does not.
+priv fn moved(lines: [bloodstream.media.Line], heard: [Word]) -> f64 { match fit(lines, heard, 60.0) { .By(x) => x, _ => -999.0 } }
+
+test "lines that come too late or too soon are moved to where their words are said" {
+    for late in [0.0f64, 0.4, 2.4, -3.7, 17.0, -48.5] {
+        let by = moved(lines_late(late), heard_words([]))
+        assert (by + late).abs() < 0.15
+    }
+}
+
+test "words that were misheard or not heard at all do not matter much" {
+    let wrong = [("Barbara.", "Barbra"), ("ignorant.", "ignorance"), ("cemetery", "symmetry"), ("Grandfather", "grand"), ("wreath.", "reef"), ("tree\nand", "tree"), ("the", ""), ("damned.", "")]
+    assert (moved(lines_late(-6.2), heard_words(wrong)) - 6.2).abs() < 0.2
+}
+
+test "the lines of another film are left where they are" {
+    let other = [bloodstream.media.Line { from: 101.0, to: 103.0, text: "The ship leaves in the morning." }, bloodstream.media.Line { from: 104.0, to: 107.0, text: "Then you must tell the captain that I was never here." }
+        bloodstream.media.Line { from: 112.0, to: 115.0, text: "What is it that you want from me?" }, bloodstream.media.Line { from: 121.0, to: 124.0, text: "We will be rich, you and I." }]
+    assert fit(other, heard_words([]), 60.0) == Fit.Nowhere && fit([], heard_words([]), 60.0) == Fit.Nowhere
+}
+
+test "what is said over and over does not say which of the lines it is" {
+    let lines = [bloodstream.media.Line { from: 100.0 + 5.0 * i.to_f64(), to: 101.0 + 5.0 * i.to_f64(), text: "No! No, no!" } for i in 0..12u64]
+    let heard = [Word { from: 121.0 + 5.0 * (i / 3).to_f64() + 0.3 * (i % 3).to_f64(), to: 121.2 + 5.0 * (i / 3).to_f64() + 0.3 * (i % 3).to_f64(), text: "No" } for i in 0..9u64]
+    assert fit(lines, heard, 60.0) == Fit.Nowhere
+}
+
+test "where hardly anybody speaks it says so" {
+    assert fit(lines_late(1.0), [], 60.0) == Fit.Quiet && fit(lines_late(1.0), [Word { from: 101.0, to: 101.4, text: "Barbara" }], 60.0) == Fit.Quiet
+}
+
+test "lines that are further away than it may move them are not looked at" {
+    assert fit(lines_late(30.0), heard_words([]), 60.0) is .By(_) && fit(lines_late(30.0), heard_words([]), 10.0) == Fit.Nowhere
+}
+
+test "who speaks, sounds and songs are no words that are said" {
+    assert spoken_words("BARBARA: [gasps] Don’t! (door closes)\n- Who’s <there>?") == ["dont", "whos", "there"]
+    assert spoken_words("♪ Oh, what a night ♪").is_empty() && spoken_words("At 8:15, Room 101") == ["at", "8", "15", "room", "101"]
+    assert spoken_words("He said: go.") == ["he", "said", "go"]
+}
+
+test "a language without spaces is matched too" {
+    let lines = [bloodstream.media.Line { from: 50.0, to: 52.0, text: "昨日は雨が降っていた" }, bloodstream.media.Line { from: 54.0, to: 56.0, text: "傘を忘れてしまった" }, bloodstream.media.Line { from: 59.0, to: 61.0, text: "駅まで走ったんだ" }]
+    let heard = [Word { from: 53.0, to: 53.7, text: "昨日は雨が降っ" }, Word { from: 53.7, to: 53.95, text: "ていた" }, Word { from: 57.0, to: 57.6, text: "傘を忘れてしまった" }, Word { from: 62.0, to: 62.5, text: "駅まで走ったんだ" }]
+    assert (moved(lines, heard) - 3.0).abs() < 0.2
+}
+
+test "what the listener wrote is read back, and what is damaged in it is left out" {
+    let all = words_in(b"3.00\t3.06\tI\n3.06\t3.30\t told\nnonsense\n4\t\tx\n-1\t2\tsoon\n5.0\t4.0\tback\nnan\t1\tnot\n8.82\t9.12\tWhere to\n")
+    assert all.len() == 3 && all[1] == Word { from: 3.06, to: 3.3, text: "told" } && all[2].text == "Where to"
+}

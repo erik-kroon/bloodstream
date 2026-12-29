@@ -199,7 +199,7 @@ priv fn App.watch_sample(mut a: App, t: bloodstream.core.Title, name: str) {
     w.offered = [bloodstream.sources.Caption { language: "eng", url: "https://a", name: "Night.of.the.Living.Dead.1968.srt" }, bloodstream.sources.Caption { language: "swe", url: "https://b" }]
     w.devices = [bloodstream.engine.Device { name: "Living Room TV", model: "Chromecast" }, bloodstream.engine.Device { name: "Bedroom", model: "Google TV", busy: true }]
     w.stage = match name { "finding" => .Finding, "opening" => .Opening, "casting" | "airplay" | "surround" => .Casting, "failed" => .Failed("None of the sources that were tried would play. Pick another one, or try again later."), _ => .Playing }
-    if name == "captions" { w.menu = .Captions }
+    if name == "captions" { w.menu = .Captions; w.shift = 0.0; if w.playable is .Some(p) { w.playable = .Some(bloodstream.relay.Playable { listens: true, ..p.clone() }) } }
     if name == "on-top" { w.menu = .Film { x: 640.0, y: 300.0 }; a.settings.on_top = .Playing }
     // A film with no subtitles in English, which Bloodstream makes as it listens.
     if name == "captions-made" {

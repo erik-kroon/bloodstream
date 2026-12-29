@@ -157,12 +157,15 @@ blood build bloodstream.main -o "$app/Contents/MacOS/bloodstream"
 # The icon is drawn anew for each size. Nothing in the repository holds a picture of it.
 "$made/icon" "$made/bloodstream.iconset"
 iconutil -c icns -o "$app/Contents/Resources/bloodstream.icns" "$made/bloodstream.iconset"
+# What macOS hears can be asked in Swift only, and from macOS 26 on. Bloodstream runs this one by itself.
+xcrun swiftc -O -parse-as-library -target arm64-apple-macosx26.0 ear/ear.swift -o "$app/Contents/MacOS/bloodstream-ear"
 plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 
 # The hardened runtime keeps other programs from loading code into Bloodstream, or reading its memory. It asks for no
 # exceptions: Bloodstream loads only Apple's own libraries, writes no code while it runs, and is not in the App Sandbox,
 # so it needs no entitlement for the network, the films folder, or for starting itself again as the engine.
+codesign --force --sign "$key" --options runtime $stamp --identifier "$id.ear" "$app/Contents/MacOS/bloodstream-ear"
 codesign --force --sign "$key" --options runtime $stamp --identifier "$id" "$app"
 codesign --verify --strict --deep "$app"
 if [ -n "$profile" ]; then

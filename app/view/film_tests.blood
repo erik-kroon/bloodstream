@@ -675,15 +675,15 @@ test "Command and Z goes back to where a far jump began, and there again, but no
     assert a.way_back() is .None
 }
 
-test "subtitles are moved in quarters of a second, say where they are, and are so again with the same source" {
+test "subtitles are moved in tenths of a second, say where they are, and are so again with the same source" {
     let a = film_at("playing")
     let w = film_scene(a)
     for _ in 0..3u64 { press(mut w, mut a, .Char { ch: ']' }) }
-    assert a.watch[0].shift == 0.75 && a.notice == "Subtitles 0.75 s later"
+    assert a.watch[0].shift == 0.3 && a.notice == "Subtitles 0.3 s later"
     for _ in 0..5u64 { press(mut w, mut a, .Char { ch: '[' }) }
-    assert a.watch[0].shift == -0.5 && a.notice == "Subtitles 0.5 s sooner"
+    assert a.watch[0].shift == -0.2 && a.notice == "Subtitles 0.2 s sooner"
     a.note_place()
-    assert a.library.watch(a.watch[0].title.id, a.watch[0].video) is .Some(x) && x.shift == -0.5
+    assert a.library.watch(a.watch[0].title.id, a.watch[0].video) is .Some(x) && x.shift == -0.2
     for _ in 0..2u64 { press(mut w, mut a, .Char { ch: ']' }) }
     assert a.notice == "Subtitles as they were"
     for _ in 0..900u64 { a.hear(.ShiftWords(0.25)) }

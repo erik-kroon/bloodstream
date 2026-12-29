@@ -99,3 +99,12 @@ test "damaged WAV files are refused, or read as far as they go" {
     other[8] = 'A'
     assert read_wave(other) == "refused"
 }
+
+test "sound that is written as a WAV file is read back as it was" {
+    let sound = tone(440.0, 16_000.0, 1600)
+    let bytes = wave_of(sound)
+    let w = Wave.read(bytes)?
+    assert w.rate == 16_000 && w.channels == 1 && w.samples.len() == 1600 && bytes.len() == 44 + 3200
+    for i in 0..1600u64 { assert (w.samples[i] - sound[i]).abs() < 0.0001 }
+    assert Wave.read(wave_of([2.0, -2.0]))?.samples[0] > 0.99
+}

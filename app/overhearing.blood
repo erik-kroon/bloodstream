@@ -1,0 +1,124 @@
+/// Hears what is said around a place in a film, with macOS's own speech model, and finds where the subtitles belong by it. That model runs
+/// on this Mac alone. Apple hands it out to Swift only, so it is asked by a small program beside this one: see `ear/ear.swift`.
+namespace bloodstream
+
+/// So many seconds before the place and after it are listened to.
+pub const EITHER_WAY: f64 = 20.0
+/// How long the part that has not played yet may take to come, and then the part before.
+priv const COMES_NS: u64 = 10_000_000_000
+/// Fetching the model for a language can take minutes. No longer than this.
+priv const LONGEST_NS: u64 = 900_000_000_000
+priv const RATE: f64 = 16_000.0
+
+/// Matches the subtitles of `o`, for as long as its film is watched.
+fn match_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: MatchOrder) -> Matched needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let begun = std.sys.Clock.now()
+    let pieces = pieces_around(o.at) { at, ahead =>
+        let until = begun + if ahead { COMES_NS } else { 2 * COMES_NS }
+        relay.spoken_at(o.key, at, { => hands.wants(o.try_number) && std.sys.Clock.now() < until })
+    }
+    let (from, sound) = sound_around(pieces, o.at)
+    if sound.is_empty() { return .Not("That part of the film is not here yet. Try again in a moment.") }
+    let lines = match o.track {
+        .Some(n) => relay.lines_around(o.key, n, (o.at - EITHER_WAY, o.at + EITHER_WAY), { => hands.wants(o.try_number) && std.sys.Clock.now() < begun + 2 * COMES_NS })
+        .None => o.lines.clone()
+    }
+    let folder = std.path.join(tools.places.caches, "listening")
+    let file = std.path.join(folder, "match-${o.round}.wav")
+    if (try std.sys.Fs.make_dir_all(folder)).is_err() || (try std.sys.Fs.write_atomic(file, bloodstream.words.wave_of(sound))).is_err() { return .Not("Bloodstream could not listen, since nothing can be written to the disk. Is it full?") }
+    let heard = overhear(file, o.language, { => hands.wants(o.try_number) })
+    for f in [file, "$file.txt"] { let _gone = try std.sys.Fs.remove(f) }
+    match heard {
+        .Ok(words) => matched_by([bloodstream.words.Word { from: w.from + from, to: w.to + from, text: w.text.clone() } for w in words], lines)
+        .Err(why) => .Not(why)
+    }
+}
+
+/// Where the lines belong by what was heard, or why nobody can tell.
+fn matched_by(heard: [bloodstream.words.Word], lines: [bloodstream.media.Line]) -> Matched {
+    match bloodstream.words.fit(lines, heard, MOST_SHIFT) {
+        // It hears when a word begins to about a tenth of a second.
+        .By(by) => .By((by * 10.0).round() / 10.0)
+        .Quiet => .Not("Hardly anybody speaks here. Try again where somebody does.")
+        .Nowhere => .Not("What is said here was not found in these subtitles. Try again at another place, or choose others.")
+    }
+}
+
+/// The parts of the film from 20 seconds before `at` to 20 after, or as much as `hear` has of them: first on from there, then back.
+fn pieces_around(at: f64, hear: (f64, bool) -> Option<bloodstream.relay.Spoken> from { hear }) -> Vec<bloodstream.relay.Spoken> {
+    let out: Vec<bloodstream.relay.Spoken> = []
+    let (ask, back) = (at, at)
+    while ask < at + EITHER_WAY {
+        let came = hear(ask, true)
+        let .Some(p) = came else { break }
+        let (to, last) = (p.to, p.last)
+        back = std.f64.min(back, p.from)
+        out.push(p)
+        if last || to <= ask { break }
+        ask = to
+    }
+    while back > std.f64.max(at - EITHER_WAY, 0.0) {
+        // Just before where the one after it begins.
+        let came = hear(std.f64.max(back - 0.05, 0.0), false)
+        let .Some(p) = came else { break }
+        if p.from >= back { break }
+        back = p.from
+        out.push(p)
+    }
+    out
+}
+
+/// Those parts as one sound of 16 kHz, each where it belongs, and the second of the film where it begins. What is missing is quiet.
+fn sound_around(pieces: [bloodstream.relay.Spoken], at: f64) -> (f64, Vec<f32>) {
+    let from = std.f64.max(at - EITHER_WAY, 0.0)
+    let most = ((at + EITHER_WAY - from) * RATE).to_u64()
+    let sound: Vec<f32> = []
+    for p in pieces {
+        if p.rate == 0 || p.samples.is_empty() { continue }
+        let one: Vec<f32> = []
+        let ears = bloodstream.words.Ears.new(p.rate)
+        ears.take(p.samples, mut one)
+        ears.finish(mut one)
+        let begins = ((p.from - from) * RATE).round().to_i64()
+        for i in 0..one.len() {
+            let to = begins + i.to_i64()
+            if to < 0 { continue }
+            if to.to_u64() >= most { break }
+            while sound.len() <= to.to_u64() { sound.push(0.0) }
+            sound[to.to_u64()] = one[i]
+        }
+    }
+    (from, sound)
+}
+
+/// What macOS hears in the WAV file `file`, in `language`, or why it does not. It gives up once `keep` says no.
+priv fn overhear(file: str, language: str, keep: () -> bool from { keep }) -> Result<Vec<bloodstream.words.Word>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let me = (try std.sys.Process.self_path()).ok() ?? ""
+    let ear = std.path.join((std.path.parent(me) ?? ""), "bloodstream-ear")
+    let into: std.sys.Stream = .File { path: "$file.txt", append: false }
+    let cmd = std.sys.Command { args: [file.clone(), bloodstream.relay.short_language(language)], stdout: into.clone(), stderr: .Null, ..std.sys.command(ear) }
+    let begun: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: into, stderr: .Null, own_group: true, reset_sigpipe: true })
+    let .Ok(child) = move begun else { return .Err("Bloodstream could not listen, since a part of it is missing. Install it again.") }
+    let since = std.sys.Clock.now()
+    let ended: Option<std.sys.Exit> = .None
+    while keep() && std.sys.Clock.now() - since < LONGEST_NS {
+        match (try child.wait_within(100_000_000)) { .Ok(.None) => {}, .Ok(.Some(e)) => { ended = .Some(e); break }, .Err(_) => break }
+    }
+    child.abort()
+    match ended {
+        .Some(.Code { code: 0 }) => .Ok(bloodstream.words.words_in((try std.sys.Fs.read("$file.txt")).ok() ?? []))
+        .Some(.Code { code }) => .Err(unheard_words(code, language))
+        // An older macOS cannot even begin it.
+        .Some(_) => .Err("macOS could not listen. That needs macOS 26 or later.")
+        .None => .Err(if keep() { "macOS took too long to listen. Try again later." } else { "" })
+    }
+}
+
+/// What it means when the small program ends with `code`.
+fn unheard_words(code: u8, language: str) -> str {
+    match code {
+        3 => "macOS cannot listen in ${language_name(language)}."
+        4 => "macOS could not fetch what it listens with in ${language_name(language)}. Check that this Mac is online, and try again."
+        _ => "macOS could not listen to this part of the film. Try again at another place."
+    }
+}

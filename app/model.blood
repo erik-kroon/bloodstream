@@ -189,6 +189,8 @@ pub struct Watching {
     pub passed: Passed = Passed {}
     /// How the subtitles that Bloodstream makes come along.
     pub making: Making = Making {}
+    /// They are being matched to the sound.
+    pub matching: Matching = Matching {}
 }
 
 /// Skipping ahead near the end: from where, how many times by now, and when last.

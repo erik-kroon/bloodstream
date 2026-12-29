@@ -1,0 +1,51 @@
+/// The rows under the subtitles in their menu: a tenth of a second sooner or later, and matching them to the sound.
+namespace bloodstream
+
+priv fn timing_node(path: [str]) -> ui.Id { let id = film_node(["menus", "panel", "subtitles"]); for p in path { id = id.child(p) }; id }
+
+/// Presses the middle of what is at `id`.
+priv fn click_on(mut w: ui.Scene<Msg>, mut a: App, id: ui.Id) {
+    let r = place_of(w, id)
+    act(mut w, mut a, .Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    act(mut w, mut a, .Up { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+}
+
+test "in the menu a press moves the subtitles by a tenth of a second, and the menu stays open" {
+    let a = film_at("captions")
+    let w = film_scene(a)
+    for _ in 0..3u64 { click_on(mut w, mut a, timing_node(["timing", "later"])) }
+    assert a.watch[0].shift == 0.3 && a.watch[0].menu == .Captions
+    for _ in 0..5u64 { click_on(mut w, mut a, timing_node(["timing", "sooner"])) }
+    assert a.watch[0].shift == -0.2 && a.watch[0].menu == .Captions && a.notice == "Subtitles 0.2 s sooner"
+}
+
+test "the menu has a button that matches them to the sound, which says that it listens until the answer is there" {
+    let a = film_at("captions")
+    let w = film_scene(a)
+    click_on(mut w, mut a, timing_node(["match"]))
+    let round = a.watch[0].matching.round
+    assert round != 0 && a.watch[0].menu == .Captions && a.jobs.any({ j => j is .Match(o) && o.at == 2400.0 && o.track == .Some(3) })
+    later(mut w, mut a, 1)
+    assert w.rect_of(timing_node(["match", "turning"])) is .Some(_)
+    a.land(.Matched { round, what: .By(0.8) })
+    later(mut w, mut a, 1)
+    assert a.watch[0].shift == 0.8 && w.rect_of(timing_node(["match", "turning"])) is .None
+}
+
+test "the rows are there only where they do something" {
+    let off = film_at("captions")
+    off.watch[0].captions = .Off
+    assert film_scene(off).rect_of(timing_node(["timing"])) is .None && film_scene(off).rect_of(timing_node(["match"])) is .None
+    // Pictures can be moved, and nobody can read them.
+    let drawn = film_at("disc-menu")
+    assert film_scene(drawn).rect_of(timing_node(["timing"])) is .Some(_) && film_scene(drawn).rect_of(timing_node(["match"])) is .None
+}
+
+test "the whole menu stays inside the smallest window" {
+    let a = film_at("captions")
+    a.width = SMALLEST.w
+    a.height = SMALLEST.h
+    let w = film_scene(a)
+    let (menu, sizes) = (place_of(w, film_node(["menus", "panel"])), place_of(w, timing_node(["letters"])))
+    assert menu.y >= 0.0 && menu.y + menu.h <= a.height && sizes.h > 0.0 && sizes.y + sizes.h <= menu.y + menu.h && place_of(w, timing_node(["list"])).h >= 80.0
+}
