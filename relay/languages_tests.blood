@@ -1,0 +1,15 @@
+/// Languages by the names that files give them, old and new.
+namespace bloodstream.relay
+
+test "languages under all their names" {
+    assert same_language("fre", "fra") && same_language("en-US", "eng") && !same_language("und", "und") && !same_language("eng", "ger")
+    // The newer names that Matroska has, beside those that a person chose in Settings or an add-on says.
+    for (newer, older) in [("pt-BR", "por"), ("pt-BR", "pob"), ("zh-Hant", "chi"), ("cmn-Hans", "chi"), ("yue", "chi"), ("nb-NO", "nor"), ("es-419", "spa"), ("th", "tha"), ("fil", "tgl"), ("fa-IR", "per")] {
+        assert same_language(newer, older)
+    }
+    assert !same_language("", "") && !same_language("-", "")
+}
+
+test "a country counts only when somebody chose one" {
+    assert same_country("pt-BR", "pt-br") && !same_country("pt-PT", "pt-BR") && !same_country("por", "por") && !same_country("pt-BR", "por")
+}

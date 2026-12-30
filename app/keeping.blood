@@ -131,7 +131,7 @@ priv fn App.find_to_keep(mut a: App, i: u64) {
         if a.desk.any({ d => d.video == video && d.asking.is_empty() && !d.sources.is_empty() }) { a.keeping.found = a.desk[0].sources.clone() } else { a.keeping.asking = a.ask_streams(title, video) }
     }
     if !a.keeping.asking.is_empty() { return }
-    let wants = bloodstream.core.Wants { quality: a.settings.quality, size: a.settings.size, speech: a.kept_speech(title.id), order: [x.name.clone() for x in a.settings.addons], failed: a.keeping.failed.clone(), seconds: if title.kind is .Series { 2700.0 } else { 0.0 }, speed: a.library.speed }
+    let wants = bloodstream.core.Wants { quality: a.settings.quality, size: a.settings.size, speech: release_language(a.kept_speech(title.id)), order: [x.name.clone() for x in a.settings.addons], failed: a.keeping.failed.clone(), seconds: if title.kind is .Series { 2700.0 } else { 0.0 }, speed: a.library.speed }
     let all = [s.clone() for s in a.keeping.found if !s.hash.is_empty() && s.facts.plays_here() && !wants.failed.contains(s.key())]
     wants.rank(mut all)
     if !all.is_empty() && a.keeping.failed.len() < TRIES { a.library.kept[i].take_from(all[0]); a.keeping.from = 0; a.keeping.looked = false; a.save_library(); a.tend_keeping(); return }

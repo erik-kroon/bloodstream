@@ -198,6 +198,18 @@ priv fn opus(t: Track) -> Vec<u8> fails { Refusal } {
     b.into_vec()
 }
 
+/// The same the other way: what the `dOps` box `d` of an MP4 says of a sound, as Matroska and the decoders have it. Nothing for a damaged one.
+fn opus_head(d: [u8]) -> Option<Vec<u8>> {
+    if d.len() < 11 || d[1] == 0 { return .None }
+    // With more than two channels it goes on: how many streams there are, and which channel is where.
+    if d[10] != 0 && d.len() < 13 + d[1].to_u64() { return .None }
+    let out = std.bytes.of_str("OpusHead")
+    out.push(1)
+    for i in [1u64, 3, 2, 7, 6, 5, 4, 9, 8] { out.push(d[i]) }
+    out.push_bytes(d[10..])
+    .Some(out)
+}
+
 priv fn opus_samples(frame: [u8]) -> u32 fails { Refusal } {
     if frame.is_empty() { fail .Broken }
     let kind = (frame[0] >> 3).to_u32()

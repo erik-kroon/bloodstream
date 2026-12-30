@@ -108,12 +108,19 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
     }
 }
 
-/// "German", and what else the file says of it: "Full", "Forced".
+/// "German", and what else the file says of it: "Full", "Forced", "Commentary". What its name says already is not said twice.
 priv fn choice_words(c: bloodstream.relay.Choice) -> (str, str) {
     // A sound without a name of its own is told apart from the others by its sort, and so are subtitles that are pictures.
     let kind = if c.pictures { "Pictures" } else { c.kind.clone() }
-    let detail = if c.forced { if c.name.is_empty() { "Forced" } else { "${c.name} · Forced" } } else if c.name.is_empty() { kind } else { c.name.clone() }
-    (language_name(c.language), detail)
+    let low = std.text.lower(c.name)
+    let notes: [(bool, str); 4] = [
+        (c.forced && !low.contains("forced"), "Forced"), (c.commentary && !low.contains("commentary"), "Commentary")
+        (c.described && !low.contains("descri"), "Tells what is seen"), (c.for_deaf && !low.contains("sdh") && !low.contains("hearing"), "With sounds")
+    ]
+    // What it is for comes first, since a long line loses its end, and matters more than its sort.
+    let parts = [words.clone() for (said, words) in notes if said]
+    if !c.name.is_empty() { parts.push(c.name.clone()) } else if parts.is_empty() { parts.push(kind) }
+    (language_name(c.language), std.text.join(parts, " · "))
 }
 
 // ---- over other apps
@@ -278,6 +285,11 @@ pub fn language_name(code: str) -> str {
         _ => {}
     }
     let base = low.split("-")[0].clone()
+    // "zh-Hant-HK" and "cmn-Hans": how it is written tells more than where, or which Chinese it is.
+    if base == "zh" || base == "cmn" || base == "yue" {
+        if low.contains("-hant") { return "Chinese (Traditional)" }
+        if low.contains("-hans") { return "Chinese (Simplified)" }
+    }
     let name = match base {
         "en" | "eng" => "English", "fr" | "fre" | "fra" => "French", "de" | "ger" | "deu" => "German", "es" | "spa" => "Spanish"
         "it" | "ita" => "Italian", "pt" | "por" => "Portuguese", "nl" | "dut" | "nld" => "Dutch", "sv" | "swe" => "Swedish"
@@ -285,7 +297,7 @@ pub fn language_name(code: str) -> str {
         "pl" | "pol" => "Polish", "ru" | "rus" => "Russian", "uk" | "ukr" => "Ukrainian", "cs" | "cze" | "ces" => "Czech"
         "sk" | "slo" | "slk" => "Slovak", "hu" | "hun" => "Hungarian", "ro" | "rum" | "ron" => "Romanian", "el" | "gre" | "ell" => "Greek"
         "tr" | "tur" => "Turkish", "ar" | "ara" => "Arabic", "he" | "heb" => "Hebrew", "hi" | "hin" => "Hindi"
-        "ja" | "jpn" => "Japanese", "ko" | "kor" => "Korean", "zh" | "chi" | "zho" => "Chinese", "th" | "tha" => "Thai"
+        "ja" | "jpn" => "Japanese", "ko" | "kor" => "Korean", "zh" | "chi" | "zho" | "cmn" => "Chinese", "yue" => "Cantonese", "th" | "tha" => "Thai"
         "vi" | "vie" => "Vietnamese", "id" | "ind" => "Indonesian", "ms" | "may" | "msa" => "Malay", "fa" | "per" | "fas" => "Persian"
         "bg" | "bul" => "Bulgarian", "hr" | "hrv" => "Croatian", "sr" | "srp" => "Serbian", "sl" | "slv" => "Slovenian"
         "et" | "est" => "Estonian", "lv" | "lav" => "Latvian", "lt" | "lit" => "Lithuanian", "ca" | "cat" => "Catalan"

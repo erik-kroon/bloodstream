@@ -55,6 +55,28 @@ test "a header says what is in the film and where it can begin" {
     assert parts[1] == Part { start: 5000, length: 5000, from: m.second, to: .None }
 }
 
+/// The only track of a file, of which `says` tells something.
+priv fn only_track(says: [Vec<u8>]) -> Track fails { Short, std.Malformed } {
+    let track = el(0xAE, all([n(0xD7, 1), n(0x83, 2), el(0x86, "A_AC3"), all(says)]))
+    Header.read(all([el(0x1A45DFA3, []), el(0x18538067, el(0x1654AE6B, track))]))?.tracks[0].clone()
+}
+
+test "a track says what it is for, and nothing when the file does not" {
+    let plain = only_track([])?
+    assert !plain.commentary && !plain.described && !plain.for_deaf && !plain.original
+    let deaf = only_track([n(0x55AB, 1), n(0x55AC, 0)])?
+    assert deaf.for_deaf && !deaf.described && !deaf.commentary && !deaf.original
+    let others = only_track([n(0x55AC, 1), n(0x55AE, 1), n(0x55AF, 1)])?
+    assert others.described && others.original && others.commentary && !others.for_deaf
+}
+
+test "the newer name of a language counts, wherever it stands, and an empty one does not" {
+    assert only_track([])?.language == "eng" && only_track([el(0x22B59C, "por")])?.language == "por"
+    assert only_track([el(0x22B59C, "por"), el(0x22B59D, "pt-BR")])?.language == "pt-BR"
+    assert only_track([el(0x22B59D, "zh-Hant"), el(0x22B59C, "chi")])?.language == "zh-Hant"
+    assert only_track([el(0x22B59D, "fr")])?.language == "fr" && only_track([el(0x22B59C, "ger"), el(0x22B59D, "")])?.language == "ger"
+}
+
 test "too little of a file asks for more, at every length" {
     let m = made()
     let h = Header.read(m.bytes)?
