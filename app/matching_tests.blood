@@ -95,7 +95,8 @@ test "subtitles in another language than the one that is spoken cannot be matche
 test "when it takes long it says once that macOS may be fetching something" {
     let a = film_to_match(.Inside(4))
     a.hear(.MatchWords)
-    a.now += 5_000_000_000
+    // The film itself may take so long to come after a jump. That is no reason to speak of macOS.
+    a.now += LISTENS_NS
     a.tend_matching()
     assert !a.notice.contains("Still listening")
     a.now += 5_000_000_000

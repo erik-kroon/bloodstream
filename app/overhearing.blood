@@ -4,8 +4,13 @@ namespace bloodstream
 
 /// So many seconds before the place and after it are listened to.
 pub const EITHER_WAY: f64 = 20.0
-/// How long the part that has not played yet may take to come, and then the part before.
-priv const COMES_NS: u64 = 10_000_000_000
+/// How long what has not played yet may take to come, what was before it, which is not here after a jump, and then the lines of a track
+/// inside the film. What did not come by then is done without.
+priv const AHEAD_NS: u64 = 6_000_000_000
+priv const SOUND_NS: u64 = 10_000_000_000
+priv const LINES_NS: u64 = 3_000_000_000
+/// All of them together.
+pub const LISTENS_NS: u64 = SOUND_NS + LINES_NS
 /// Fetching the model for a language can take minutes. No longer than this.
 priv const LONGEST_NS: u64 = 900_000_000_000
 priv const RATE: f64 = 16_000.0
@@ -14,9 +19,9 @@ priv const RATE: f64 = 16_000.0
 fn match_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: MatchOrder) -> Matched needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let begun = std.sys.Clock.now()
     // An MP4 that the player reads by itself is listened to in another way than a film that comes in parts.
-    let aside = relay.aside(o.key, o.language, { => hands.wants(o.try_number) && std.sys.Clock.now() < begun + COMES_NS })
+    let aside = relay.aside(o.key, o.language, { => hands.wants(o.try_number) && std.sys.Clock.now() < begun + AHEAD_NS })
     let pieces = pieces_around(o.at) { at, ahead =>
-        let until = begun + if ahead { COMES_NS } else { 2 * COMES_NS }
+        let until = begun + if ahead { AHEAD_NS } else { SOUND_NS }
         match aside {
             .Some(film) => relay.spoken_aside(film, at, { => hands.wants(o.try_number) && std.sys.Clock.now() < until })
             .None => relay.spoken_at(o.key, at, { => hands.wants(o.try_number) && std.sys.Clock.now() < until })
@@ -24,8 +29,9 @@ fn match_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: Matc
     }
     let (from, sound) = sound_around(pieces, o.at)
     if sound.is_empty() { return .Not("That part of the film is not here yet. Try again in a moment.") }
+    let listened = std.sys.Clock.now()
     let lines = match o.track {
-        .Some(n) => relay.lines_around(o.key, n, (o.at - EITHER_WAY, o.at + EITHER_WAY), { => hands.wants(o.try_number) && std.sys.Clock.now() < begun + 2 * COMES_NS })
+        .Some(n) => relay.lines_around(o.key, n, (o.at - EITHER_WAY, o.at + EITHER_WAY), { => hands.wants(o.try_number) && std.sys.Clock.now() < listened + LINES_NS })
         .None => o.lines.clone()
     }
     let folder = std.path.join(tools.places.caches, "listening")

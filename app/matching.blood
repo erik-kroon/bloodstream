@@ -27,8 +27,8 @@ pub enum Matched { By(f64), Not(str) }
 pub const MOST_SHIFT: f64 = 60.0
 /// One step of moving them by hand, in seconds.
 pub const SHIFT_STEP: f64 = 0.1
-/// Listening takes a second or two. When it takes so much longer, macOS may be fetching what it listens with.
-priv const LONG_NS: u64 = 8_000_000_000
+/// Listening takes a second or two once the film is here. When it takes so much longer, macOS may be fetching what it listens with.
+priv const LONG_NS: u64 = LISTENS_NS + 3_000_000_000
 
 /// Whether the menu offers to match the subtitles that are on: they are text of somebody else's, over a film whose sound can be listened to.
 pub fn App.can_match_words(a: App) -> bool {
