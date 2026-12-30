@@ -240,6 +240,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3, MP2 | Vorbis |
 | Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
+| Subtitles matched to the sound | Of an MP4, MKV or WebM with one of those sounds, in the language that is spoken | Of FLAC or Vorbis sound, of a film from a plain web address, those that are pictures, on a television, and before macOS 26 |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
 - An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.

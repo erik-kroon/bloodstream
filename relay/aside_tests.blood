@@ -1,0 +1,78 @@
+/// The sound of an MP4 that the player reads by itself, found in its `moov` box.
+namespace bloodstream.relay
+
+priv fn boxed(name: str, inside: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be((8 + inside.len()).to_u32())
+    b.push_str(name)
+    let out = std.bytes.Bytes.into_vec(move b)
+    out.push_bytes(inside)
+    out
+}
+
+priv fn words(all: [u32]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for n in all { b.push_u32_be(n) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn joined(parts: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in parts { out.push_bytes(p) }
+    out
+}
+
+/// A track `number` whose second has `scale`, with its handler, its first entry, its language as five bits for each letter, and its tables.
+priv fn trak(number: u32, scale: u32, what: (str, Vec<u8>), language: u32, tables: Vec<u8>) -> Vec<u8> {
+    let stbl = boxed("stbl", joined([boxed("stsd", joined([words([0, 1]), what.1.clone()])), tables.clone()]))
+    let handler = boxed("hdlr", joined([words([0, 0]), std.bytes.of_str(what.0), words([0, 0, 0])]))
+    let head: Vec<u32> = [1, 0, 0, number]
+    for _ in 0..17u64 { head.push(0) }
+    boxed("trak", joined([boxed("tkhd", words(head)), boxed("mdia", joined([boxed("mdhd", words([0, 0, 0, scale, 0, language << 16])), handler, boxed("minf", stbl)]))]))
+}
+
+/// The tables of `n` frames of sound that lie at `at`.
+priv fn sound_tables(n: u32, at: u32) -> Vec<u8> { joined([boxed("stts", words([0, 1, n, 1536])), boxed("stsc", words([0, 1, 1, n, 1])), boxed("stsz", words([0, 500, n])), boxed("stco", words([0, 1, at]))]) }
+
+/// So many seconds with a picture each second, all pictures first, and two sounds after them: Dolby Digital in German, and in English. A
+/// frame of sound is 32 ms long.
+priv fn two_tongues(seconds: u32) -> Vec<u8> {
+    let picture = boxed("avc1", joined([words([0, 1, 0, 0, 0, 0, (1280 << 16) | 720]), Vec.filled(50, 0), boxed("avcC", [1, 100, 0, 40, 255, 225, 0, 0])]))
+    let sound = boxed("ac-3", words([0, 1, 0, 0, (2 << 16) | 16, 0, 48_000 << 16]))
+    let n = seconds * 48_000 / 1536
+    let one = trak(1, 1000, ("vide", picture), 0x55C4, joined([boxed("stts", words([0, 1, seconds, 1000])), boxed("stsc", words([0, 1, 1, seconds, 1])), boxed("stsz", words([0, 5000, seconds])), boxed("stco", words([0, 1, 1000]))]))
+    let (german, english) = (1_000_000u32, 9_000_000u32)
+    let two = trak(2, 48_000, ("soun", sound.clone()), 0x1CB2, sound_tables(n, german))
+    let three = trak(3, 48_000, ("soun", sound), 0x15C7, sound_tables(n, english))
+    boxed("moov", joined([boxed("mvhd", words([0, 0, 0, 1000, seconds * 1000, 0, 0, 0])), one, two, three]))
+}
+
+test "an MP4 that the player reads by itself is known by its key, and one that is repacked is not" {
+    assert direct_file("abc-7") == .Some(("abc", 7))
+    assert direct_file("abc-7-2") is .None && direct_file("abc") is .None && direct_file("abc-x") is .None
+}
+
+test "the sound of an MP4 is found ten seconds at a time, in the language of the subtitles, where the player counts it" {
+    let o = Order { hash: "a", file: 0, size: 0, language: "en" }
+    let .Some(a) = aside_in(o, two_tongues(25)) else { assert false; return }
+    assert a.track.number == 3 && a.track.codec == "A_AC3"
+    let (frames, to, last) = a.stretch(12.3)
+    // The first frame that begins at 10 s or after it is the 313th.
+    assert to == 20.0 && !last && frames[0].time == 10_016_000 && frames[0].from == 9_000_000 + 313 * 500 && frames[0].to - frames[0].from == 500
+    assert frames.all({ f => f.track == 3 && f.time < 20_000_000 }) && frames.len() == 312
+    let (begin, _, _) = a.stretch(0.0)
+    assert begin[0].time == 0 && begin.len() == 313
+    let (end, until, over) = a.stretch(21.0)
+    assert over && until == 25.0 && end.len() > 150
+    let (none, _, past) = a.stretch(40.0)
+    assert none.is_empty() && past
+    let .Some(german) = aside_in(Order { language: "ger", ..o.clone() }, two_tongues(25)) else { assert false; return }
+    assert german.track.number == 2
+}
+
+test "an MP4 that is damaged has no sound to listen to" {
+    let o = Order { hash: "a", file: 0, size: 0 }
+    assert aside_in(o, []) is .None && aside_in(o, b"....moov") is .None
+    let whole = two_tongues(25)
+    for cut in [8u64, 100, 400, whole.len() / 2] { if aside_in(o, whole[..cut]) is .Some(a) { assert a.stretch(5.0).0.len() < 1000 } }
+}

@@ -48,8 +48,11 @@ pub fn Relay.lines_around(r: Relay, key: str, track: u64, within: (f64, f64), ke
 /// Whether the sound that plays can be listened to: it is of a kind that is read here.
 fn Film.listens(f: Film) -> bool {
     let .Some(t) = f.header.tracks.find_index({ t => t.number == f.sound && t.kind == .Audio }) else { return false }
-    match bloodstream.sound.Source.of(f.header.tracks[t]) { .Some(s) => !(s.kind is .Flac), .None => false }
+    is_heard(f.header.tracks[t])
 }
+
+/// Whether the sound of the track `t` is of a kind that is read here.
+fn is_heard(t: bloodstream.media.Track) -> bool { match bloodstream.sound.Source.of(t) { .Some(s) => !(s.kind is .Flac), .None => false } }
 
 /// The frames of the sound `track` in a part, and the bytes that they lie in.
 priv fn Plan.sound_of(p: Plan, e: bloodstream.engine.Engine, track: u64, keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {

@@ -95,7 +95,7 @@ pub fn Relay.prepare_while(r: Relay, o: Order, keep: () -> bool) -> Playable nee
         // Its length, and the chapters that an MP4 keeps in its `moov`, come for free with it.
         let length = match found { .Some(m) => bloodstream.media.seconds_in(m), .None => 0.0 }
         let chapters: Vec<Chapter> = match found { .Some(m) => chapters_of(bloodstream.media.chapters_in(m), 0, length, o.language), .None => [] }
-        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length, chapters, still: match found { .Some(m) => bloodstream.media.is_still_mp4(m), .None => false } }
+        return Playable { key: "${o.hash}-${o.file}", url: r.url("${o.hash}-${o.file}", "film.mp4"), length, chapters, still: match found { .Some(m) => bloodstream.media.is_still_mp4(m), .None => false }, aside: match found { .Some(m) => bloodstream.media.sounds_in(m).any({ k => k == "mp4a" || k == "ac-3" || k == "ec-3" || k == ".mp3" }), .None => false } }
     }
     if !bloodstream.media.is_matroska(first) {
         // Such as an AVI. What is in it, only the player will know.
@@ -263,12 +263,9 @@ fn Relay.near(r: Relay, key: str, i: u64) -> bool { r.films.with_mutex { mut all
 fn Relay.wanted(r: Relay, caller: std.os.Fd) -> bool needs { std.sys.Net, std.sys.Poll } { !r.is_stopping() && !bloodstream.engine.hung_up(caller) }
 
 priv fn Relay.answer_direct(r: Relay, caller: std.os.Fd, key: str, range: Option<str>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
-    let words = key.split("-")
-    let file: Option<u64> = if words.len() == 2 { try std.num.parse_u64(words[1]) } else { .None }
-    let .Some(n) = file else { return say(caller, 404, "", []) }
+    let .Some(path) = direct_file(key) else { return say(caller, 404, "", []) }
     let asked_ns = std.perf.now_ns()
     let asked_at = (asked_ns - r.began) / 1_000_000
-    let path = (words[0].clone(), n.to_u32())
     let id = r.begin(key, range)
     // A long question asked while a short one waits is often dropped by the player before it would have gone to the engine.
     let held = r.hold(id, caller)

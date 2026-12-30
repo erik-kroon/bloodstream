@@ -77,6 +77,9 @@ test "it is only offered where it can be done" {
     let b = film_to_match(.Inside(4))
     if b.watch[0].playable is .Some(p) { b.watch[0].playable = .Some(bloodstream.relay.Playable { listens: false, ..p.clone() }) }
     assert !b.can_match_words()
+    // An MP4 that the player reads by itself.
+    if b.watch[0].playable is .Some(p) { b.watch[0].playable = .Some(bloodstream.relay.Playable { aside: true, ..p.clone() }) }
+    assert b.can_match_words() && !b.can_make_captions()
 }
 
 test "subtitles in another language than the one that is spoken cannot be matched, and nobody listens for nothing" {

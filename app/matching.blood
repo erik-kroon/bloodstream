@@ -32,7 +32,7 @@ priv const LONG_NS: u64 = 8_000_000_000
 
 /// Whether the menu offers to match the subtitles that are on: they are text of somebody else's, over a film whose sound can be listened to.
 pub fn App.can_match_words(a: App) -> bool {
-    a.can.overhear && a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].is_live() && a.watch[0].playable is .Some(p) && p.listens && (a.watch[0].captions is .Inside(_) | .Outside(_)) && !a.has_pictures_on()
+    a.can.overhear && a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].is_live() && a.watch[0].playable is .Some(p) && (p.listens || p.aside) && (a.watch[0].captions is .Inside(_) | .Outside(_)) && !a.has_pictures_on()
 }
 
 /// Has them matched where the film is now.

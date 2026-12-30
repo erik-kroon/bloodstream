@@ -34,6 +34,8 @@ pub struct Playable {
     pub shape: Option<(u64, u64)> = .None
     /// What is said in it can be listened to: see `spoken.blood`.
     pub listens: bool = false
+    /// What is said around one place of it can be, though the player reads the file by itself: see `aside.blood`.
+    pub aside: bool = false
     /// It is a still picture that was made as long as a film: see `still.blood` of `media`.
     pub still: bool = false
     /// What the player has to say to the address besides, as names and values. Nothing for a film that the relay hands out.

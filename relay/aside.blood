@@ -1,0 +1,54 @@
+/// The sound of an MP4 that the player reads by itself. Such a film does not go through here in parts, so nobody here knows its frames.
+/// Whoever wants to hear what is said around one place of it has its `moov` box read again: the engine has that since the player asked.
+namespace bloodstream.relay
+
+/// Such an MP4, and the sound in it that is listened to.
+pub struct Aside { order: Order, mp4: bloodstream.media.Mp4, track: bloodstream.media.Track }
+
+/// How much is listened to at once, in ticks of an MP4, which are thousandths of a millisecond.
+priv const STRETCH: u64 = 10_000_000
+
+/// The MP4 `key` that the player reads by itself, with the sound in `language` where it has more than one. Nothing for a film that is handed
+/// out in parts, which `spoken_at` knows, and for one whose sound cannot be read here.
+pub fn Relay.aside(r: Relay, key: str, language: str, keep: () -> bool) -> Option<Aside> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let (hash, file) = direct_file(key)?
+    let o = Order { hash, file, size: 0, language: language.clone() }
+    let read: Option<Option<Vec<u8>>> = try { let first = piece_while(r.engine, o, (0, FIRST_LOOK), keep)?; read_moov(r.engine, o, first, keep)? }
+    let moov = (read?)?
+    aside_in(o, moov)
+}
+
+/// One channel of its sound from about `at` seconds on, as `Relay.spoken_at` gives it of a film that is handed out in parts.
+pub fn Relay.spoken_aside(r: Relay, a: Aside, at: f64, keep: () -> bool) -> Option<Spoken> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let (frames, to, last) = a.stretch(at)
+    let read: Option<(Vec<bloodstream.media.Frame>, Vec<u8>)> = try gather(r.engine, a.order, frames, keep)
+    let (all, bytes) = read?
+    heard_in(a.track, all, bytes, (a.mp4.header.tick_ns, 0), (to, last))
+}
+
+/// Which file of which torrent the player reads by itself under `key`: that has two parts, and the key of a film that is repacked three.
+fn direct_file(key: str) -> Option<(str, u32)> {
+    let words = key.split("-")
+    if words.len() != 2 { return .None }
+    let file: Option<u32> = try std.num.parse_u32(words[1])
+    .Some((words[0].clone(), file?))
+}
+
+/// The film whose `moov` box `moov` is, to listen to.
+fn aside_in(o: Order, moov: [u8]) -> Option<Aside> {
+    let mp4 = bloodstream.media.Mp4.read(moov)?
+    let number = choose_sound(mp4.header, o)?
+    let i = mp4.header.tracks.find_index({ t => t.number == number })?
+    let track = mp4.header.tracks[i].clone()
+    if is_heard(track) { .Some(Aside { order: o.clone(), mp4, track }) } else { .None }
+}
+
+/// The frames of its sound in the stretch that `at` seconds lie in, until when that goes, and whether the film ends with it.
+fn Aside.stretch(a: Aside, at: f64) -> (Vec<bloodstream.media.Frame>, f64, bool) {
+    let start = (std.f64.clamp(at, 0.0, 1e6) * 1_000_000.0).to_u64() / STRETCH * STRETCH
+    let end = start + STRETCH
+    let length = a.mp4.header.seconds()
+    // Only the first stretch takes what comes before it, which is what a decoder warms up with.
+    let part = bloodstream.media.Part { start, length: STRETCH, from: if start == 0 { 0 } else { std.u64.MAX }, to: .None }
+    (a.mp4.frames(part, .Some(end), [a.track.number], .None), std.f64.min(end.to_f64() / 1_000_000.0, length), end.to_f64() / 1_000_000.0 >= length)
+}
