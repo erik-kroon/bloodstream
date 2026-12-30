@@ -11,6 +11,9 @@ priv fn sample_words(name: str) -> Option<App> {
         let p = a.watch[0].playable.clone() ?? return .None
         p.captions.push(bloodstream.relay.Choice { number: 6, language: "eng", pictures: true })
         p.captions.push(bloodstream.relay.Choice { number: 7, language: "swe", pictures: true, name: "SDH" })
+        p.captions.push(bloodstream.relay.Choice { number: 8, language: "pt-BR", for_deaf: true })
+        p.sounds.push(bloodstream.relay.Choice { number: 9, language: "eng", kind: "Dolby Digital", commentary: true })
+        p.sounds.push(bloodstream.relay.Choice { number: 10, language: "eng", kind: "AAC", described: true })
         a.watch[0].playable = .Some(p)
         a.watch[0].captions = .Inside(6)
         a.watch[0].said = ""

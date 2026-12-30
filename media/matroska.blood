@@ -15,6 +15,14 @@ pub struct Track {
     pub name: str = ""
     pub is_default: bool = true
     pub forced: bool = false
+    /// Somebody talks about the film in it.
+    pub commentary: bool = false
+    /// A sound that also tells what is to be seen, for whoever cannot see it.
+    pub described: bool = false
+    /// Subtitles that also say what is to be heard, for whoever cannot hear it.
+    pub for_deaf: bool = false
+    /// It is in the language that the film was made in.
+    pub original: bool = false
     /// How long one frame is, in nanoseconds, or 0.
     pub frame_ns: u64 = 0
     pub width: u32 = 0
@@ -275,6 +283,7 @@ pub fn Header.seconds(h: Header) -> f64 { h.length * h.tick_ns.to_f64() / 1_000_
 
 priv fn Track.read(one: Element, bytes: [u8]) -> Track fails { Short, std.Malformed } {
     let t = Track { number: 0 }
+    let newer: str = ""
     let parts = Elements.within(one)
     while parts.next(bytes)? is .Some(p) {
         match p.id {
@@ -283,9 +292,14 @@ priv fn Track.read(one: Element, bytes: [u8]) -> Track fails { Short, std.Malfor
             0x86 => t.codec = p.text(bytes)?
             0x63A2 => t.setup = p.bytes(bytes)?
             0x22B59C => t.language = p.text(bytes)?
+            0x22B59D => newer = p.text(bytes)?
             0x536E => t.name = p.text(bytes)?
             0x88 => t.is_default = p.whole(bytes)? != 0
             0x55AA => t.forced = p.whole(bytes)? != 0
+            0x55AB => t.for_deaf = p.whole(bytes)? != 0
+            0x55AC => t.described = p.whole(bytes)? != 0
+            0x55AE => t.original = p.whole(bytes)? != 0
+            0x55AF => t.commentary = p.whole(bytes)? != 0
             0x23E383 => t.frame_ns = p.whole(bytes)?
             0xE0 => t.read_picture(p, bytes)?
             0xE1 => t.read_sound(p, bytes)?
@@ -293,6 +307,8 @@ priv fn Track.read(one: Element, bytes: [u8]) -> Track fails { Short, std.Malfor
             _ => {}
         }
     }
+    // "pt-BR" says more than "por". Where a file has both, the older one does not count, wherever it stands.
+    if !newer.is_empty() { t.language = newer }
     if t.shown_width == 0 { t.shown_width = t.width }
     if t.shown_height == 0 { t.shown_height = t.height }
     t

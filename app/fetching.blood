@@ -105,7 +105,7 @@ priv fn keep_job(tools: Tools, relay: bloodstream.relay.Relay, hands: Hands, o: 
         match (try relay.prepare_while(order, { => hands.wants_keep(o.number) })) {
             // It would be found out on the train.
             .Ok(p) if p.still => return .Useless
-            .Ok(p) => inside = .Some([c.language.clone() for c in p.captions if !is_forced(c)])
+            .Ok(p) => inside = .Some([c.language.clone() for c in p.captions if !is_forced(c) && !c.commentary])
             .Err(.Away) => return if hands.wants_keep(o.number) { .Nobody } else { .Rests }
             .Err(_) => return .Useless
         }

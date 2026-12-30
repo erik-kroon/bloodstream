@@ -103,3 +103,30 @@ test "pictures without any text stay behind, and somebody says so" {
     c.hear(.CastTo(den()))
     assert captions_switch(c, c.watch[0]) is .PickCaptions(.Inside(4))
 }
+
+test "subtitles without the sounds in words come first, and what is said about the film is nobody's subtitles" {
+    let deaf = bloodstream.relay.Choice { for_deaf: true, ..text(3, "eng") }
+    let talk = bloodstream.relay.Choice { commentary: true, ..text(4, "eng") }
+    assert film_with([deaf.clone(), talk.clone(), text(5, "eng")], []).watch[0].captions == .Inside(5)
+    // They are better than none, and better than those that somebody else wrote.
+    assert film_with([talk.clone(), deaf], [from_addon("eng")]).watch[0].captions == .Inside(3)
+    assert film_with([talk.clone()], [from_addon("eng")]).watch[0].captions == .Outside(0) && film_with([talk], []).watch[0].captions == .Off
+}
+
+test "whoever chose the Portuguese of Brazil gets it again, and any other when that is not there" {
+    let a = film_with([text(3, "pt-PT"), text(4, "pt-BR")], [])
+    assert a.captions_in("pt-BR") == .Some(.Inside(4)) && a.captions_in("pt-PT") == .Some(.Inside(3)) && a.captions_in("por") == .Some(.Inside(3))
+    assert film_with([text(3, "pt-PT")], []).captions_in("pt-BR") == .Some(.Inside(3))
+}
+
+test "a language that was chosen in a film finds the releases in it, by whatever name the film calls it" {
+    let a = film_with([], [])
+    for (chosen, release) in [("pt-BR", "por"), ("fra", "fre"), ("ja", "jpn"), ("zh-Hant", "chi")] {
+        a.library.keep_sound(film(), chosen)
+        assert a.wants_sound() == chosen && a.wants().speech == release
+    }
+    a.library.keep_sound(film(), "pt-BR")
+    let all: Vec<bloodstream.core.Source> = [source("Film 2020 FRENCH 1080p", "b"), source("Film 2020 PORTUGUESE 1080p", "c")]
+    a.wants().rank(mut all)
+    assert all[0].name.contains("PORTUGUESE")
+}

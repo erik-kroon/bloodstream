@@ -37,8 +37,33 @@ test "DTS and TrueHD are offered too, and every sound says what sort it is" {
     assert [c.place for c in all] == [0, 1, 2]
 }
 
-test "languages under all their names" {
-    assert same_language("fre", "fra") && same_language("en-US", "eng") && !same_language("und", "und") && !same_language("eng", "ger")
+test "nobody gets a commentary or a description for the film, unless they ask or there is nothing else" {
+    let o = Order { hash: "a", file: 0, size: 1, language: "eng" }
+    let talk = bloodstream.media.Track { commentary: true, ..sound(1, "A_AC3", "eng", true) }
+    let told = bloodstream.media.Track { described: true, ..sound(2, "A_AC3", "eng", true) }
+    let named = bloodstream.media.Track { name: "Director’s Commentary", ..sound(3, "A_AC3", "eng", true) }
+    let named_too = bloodstream.media.Track { name: "English (Audio Description)", ..sound(4, "A_AC3", "eng", true) }
+    let film = sound(5, "A_DTS", "jpn", false)
+    let h = bloodstream.media.Header { tracks: [talk.clone(), told, named, named_too, film] }
+    assert choose_sound(h, o) == .Some(5) && choose_sound(h, Order { sound: .Some(1), ..o.clone() }) == .Some(1)
+    assert choose_sound(bloodstream.media.Header { tracks: [talk] }, o) == .Some(1)
+    let (all, _) = choices(h, o)
+    assert [c.commentary for c in all] == [true, false, true, false, false] && [c.described for c in all] == [false, true, false, true, false]
+}
+
+test "where the language is not there, the film is heard as it was made, and a country that was chosen counts" {
+    let o = Order { hash: "a", file: 0, size: 1, language: "swe" }
+    let h = bloodstream.media.Header { tracks: [sound(1, "A_AC3", "ger", true), bloodstream.media.Track { original: true, ..sound(2, "A_AC3", "jpn", true) }] }
+    assert choose_sound(h, o) == .Some(2) && choose_sound(h, Order { language: "ger", ..o.clone() }) == .Some(1)
+    let two = bloodstream.media.Header { tracks: [sound(1, "A_AC3", "pt-PT", true), sound(2, "A_DTS", "pt-BR", false)] }
+    assert choose_sound(two, Order { language: "pt-BR", ..o.clone() }) == .Some(2) && choose_sound(two, Order { language: "por", ..o.clone() }) == .Some(1)
+}
+
+test "subtitles for whoever cannot hear say so, by their mark or their name" {
+    let words = bloodstream.media.Track { number: 1, kind: .Subtitles, codec: "S_TEXT/UTF8" }
+    let h = bloodstream.media.Header { tracks: [words.clone(), bloodstream.media.Track { for_deaf: true, ..words.clone() }, bloodstream.media.Track { name: "English SDH", ..words }] }
+    let (_, all) = choices(h, Order { hash: "a", file: 0, size: 1 })
+    assert [c.for_deaf for c in all] == [false, true, true]
 }
 
 test "a secret is all or nothing" { assert same_secret("abcd", "abcd") && !same_secret("abcd", "abce") && !same_secret("abc", "abcd") }
@@ -47,6 +72,10 @@ test "a film whose sounds macOS cannot play is refused, and a film without sound
     let picture = bloodstream.media.Track { number: 1, kind: .Video, codec: "V_MPEG4/ISO/AVC" }
     let o = Order { hash: "a", file: 0, size: 1 }
     let strange = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_VORBIS", "eng", true), sound(3, "A_WMA", "eng", false)] }
+    // Of an MP4, whatever nothing here reads.
+    let other = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_OTHER", "eng", true)] }
+    let there: Result<Option<u64>, Trouble> = try sound_for(other, Order { abroad: true, ..o.clone() })
+    assert there == .Err(.Format) && (try sound_for(other, o)) == .Err(.Format)
     let silent = bloodstream.media.Header { tracks: [picture.clone()] }
     let both = bloodstream.media.Header { tracks: [picture.clone(), sound(2, "A_DTS", "eng", true), sound(3, "A_AC3", "eng", false)] }
     let refused: Result<Option<u64>, Trouble> = try sound_for(strange, o)

@@ -13,13 +13,25 @@ pub fn App.captions_in(a: App, want: str) -> Option<Captions> {
     let text = w.text_in(want, false)
     if a.is_casting() { return text }
     let all: Vec<bloodstream.relay.Choice> = match w.playable { .Some(p) => p.captions.clone(), .None => [] }
-    let drawn: Option<Captions> = match all.find_index({ c => c.pictures && !is_forced(c) && bloodstream.relay.same_language(c.language, want) }) { .Some(i) => .Some(.Inside(all[i].number)), .None => .None }
+    let drawn = best_of(all, want, { c => c.pictures && !is_forced(c) })
     if drawn is .Some(_) && (text is .None || a.library.likes_pictures(w.title.id)) { drawn } else { text }
+}
+
+/// The best of those that fit, in the language `want`: as they speak it in the country that `want` names, if it names one, and rather
+/// without the sounds in words, which are for whoever cannot hear them. What is said about the film is nobody's subtitles.
+priv fn best_of(all: [bloodstream.relay.Choice], want: str, fits: (bloodstream.relay.Choice) -> bool) -> Option<Captions> {
+    let (best, most): (Option<Captions>, u32) = (.None, 0)
+    for c in all {
+        if c.commentary || !fits(c) || !bloodstream.relay.same_language(c.language, want) { continue }
+        let worth: u32 = 1 + (if bloodstream.relay.same_country(c.language, want) { 2 } else { 0 }) + if c.for_deaf { 0 } else { 1 }
+        if worth > most { most = worth; best = .Some(.Inside(c.number)) }
+    }
+    best
 }
 
 /// Those that are text, in the language `want`, and only the forced ones or only the others.
 priv fn Watching.text_in(w: Watching, want: str, forced: bool) -> Option<Captions> {
-    if w.playable is .Some(p) { for c in p.captions { if !c.pictures && is_forced(c) == forced && bloodstream.relay.same_language(c.language, want) { return .Some(.Inside(c.number)) } } }
+    if w.playable is .Some(p) && best_of(p.captions, want, { c => !c.pictures && is_forced(c) == forced }) is .Some(which) { return .Some(which) }
     if forced { return .None }
     if w.offered.find_index({ o => bloodstream.relay.same_language(o.language, want) }) is .Some(i) { .Some(.Outside(i)) } else { .None }
 }

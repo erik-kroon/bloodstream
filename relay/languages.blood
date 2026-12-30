@@ -1,0 +1,28 @@
+/// Languages under all the names that files, add-ons and Whisper have for them.
+namespace bloodstream.relay
+
+/// Files say "eng", "en" or "en-US", and "fre" or "fra".
+pub fn same_language(a: str, b: str) -> bool {
+    let (x, y) = (short_language(a), short_language(b))
+    !x.is_empty() && x == y
+}
+
+/// Whether `language` is the very one that `want` names, when that names a country too, or a way to write it: "pt-BR" is, and "pt-PT" is not.
+pub fn same_country(language: str, want: str) -> bool { want.contains("-") && std.text.lower(language.trim()) == std.text.lower(want.trim()) }
+
+/// "en" for "eng" or "en-US", as add-ons and Whisper write languages. "" for one that nobody knows.
+fn short_language(code: str) -> str {
+    let c = std.text.lower(code.split("-")[0].trim())
+    match c {
+        "eng" => "en", "fre" | "fra" => "fr", "ger" | "deu" => "de", "spa" => "es", "ita" => "it", "por" | "pob" => "pt", "dut" | "nld" => "nl"
+        "swe" => "sv", "nor" | "nob" | "nb" => "no", "nno" => "nn", "dan" => "da", "fin" => "fi", "ice" | "isl" => "is", "pol" => "pl"
+        "rus" => "ru", "ukr" => "uk", "cze" | "ces" => "cs", "slo" | "slk" => "sk", "hun" => "hu", "rum" | "ron" => "ro", "gre" | "ell" => "el"
+        "tur" => "tr", "ara" => "ar", "heb" => "he", "hin" => "hi", "jpn" => "ja", "kor" => "ko", "tha" => "th", "vie" => "vi", "ind" => "id"
+        // Files that knew only the older names called every Chinese the same.
+        "chi" | "zho" | "cmn" | "yue" => "zh"
+        "may" | "msa" => "ms", "per" | "fas" => "fa", "bul" => "bg", "hrv" => "hr", "srp" => "sr", "slv" => "sl", "est" => "et", "lav" => "lv"
+        "lit" => "lt", "cat" => "ca", "baq" | "eus" => "eu", "glg" => "gl", "ben" => "bn", "tam" => "ta", "tel" => "te", "urd" => "ur"
+        "tgl" | "fil" => "tl", "alb" | "sqi" => "sq", "mac" | "mkd" => "mk", "bos" => "bs", "geo" | "kat" => "ka", "arm" | "hye" => "hy"
+        "lat" => "la", "gle" => "ga", "wel" | "cym" => "cy", "afr" => "af", "und" => "", _ => c
+    }
+}

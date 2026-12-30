@@ -117,9 +117,16 @@ priv fn track_in(bytes: [u8], trak: Atom, movie: u64) -> Option<(Track, Vec<Samp
         t.shown_width = if wide > 0 { wide.to_u32() } else { t.width }
         t.shown_height = if high > 0 { high.to_u32() } else { t.height }
     }
-    let samples = samples_in(bytes, stbl, scale, beginning(bytes, trak, scale, movie))?
-    .Some((t, samples))
+    let read = samples_in(bytes, stbl, scale, beginning(bytes, trak, scale, movie))
+    if move read is .Some(samples) { return .Some((t, samples)) }
+    // The film has this sound, though nobody can find it in the file. Without the track it would pass for a silent film.
+    if t.kind != .Audio { return .None }
+    t.codec = STRANGE.clone()
+    .Some((t, []))
 }
+
+/// A sound that nothing here reads. It is kept all the same, so that whoever opens the film knows that it is not a silent one.
+priv const STRANGE: str = "A_OTHER"
 
 /// What a track is, by the first entry of its `stsd` box. `handler` says whether it is a picture, a sound or a text.
 priv fn described(bytes: [u8], stsd: Atom, handler: u32) -> Option<Track> {
@@ -147,7 +154,17 @@ priv fn described(bytes: [u8], stsd: Atom, handler: u32) -> Option<Track> {
             ".mp3" => t.codec = "A_MPEG/L3"
             "fLaC" => { t.codec = "A_FLAC"; t.setup = setup_in(bytes, Atom { from: e.from + head, ..e }, "dfLa", 4) }
             "mp4a" => t.name_mp4a(setup_in(bytes, Atom { from: e.from + head, ..e }, "esds", 0))
-            _ => return .None
+            "Opus" => {
+                t.codec = STRANGE.clone()
+                if opus_head(setup_in(bytes, Atom { from: e.from + head, ..e }, "dOps", 0)) is .Some(o) {
+                    // It always runs at this rate, whatever the entry says, and its own box knows how many channels it has.
+                    t.codec = "A_OPUS"
+                    t.rate = 48_000.0
+                    t.channels = o[9].to_u32()
+                    t.setup = o.clone()
+                }
+            }
+            _ => t.codec = STRANGE.clone()
         }
         return .Some(t)
     }
@@ -172,6 +189,8 @@ priv fn Track.name_mp4a(mut t: Track, d: [u8]) {
         .Some(0x69 | 0x6B) => { t.codec = "A_MPEG/L3"; return }
         .Some(0xA5) => { t.codec = "A_AC3"; return }
         .Some(0xA6) => { t.codec = "A_EAC3"; return }
+        // Opus and Vorbis, as some programs hide them here.
+        .Some(0xAD | 0xDD) => { t.codec = STRANGE.clone(); return }
         _ => {}
     }
     let setup = decoder_words(d) ?? return

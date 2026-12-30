@@ -15,6 +15,10 @@ pub struct Choice {
     pub kind: str = ""
     /// Subtitles that are pictures, as on a disc, and not text.
     pub pictures: bool = false
+    /// What it is for, by what the file or its name says: see `Track`.
+    pub commentary: bool = false
+    pub described: bool = false
+    pub for_deaf: bool = false
 }
 
 /// What the player needs to begin.
@@ -157,7 +161,8 @@ fn read_moov(e: bloodstream.engine.Engine, o: Order, first: [u8], keep: () -> bo
 }
 
 /// The sound to begin with: what was asked for, or else the language, or else what the file prefers. One that the person cannot
-/// hear is never chosen, and one that macOS plays comes before one that has to be made anew.
+/// hear is never chosen, and one that macOS plays comes before one that has to be made anew. One in which somebody talks about the film,
+/// or tells what is to be seen, comes after all others, in whatever language they are.
 fn choose_sound(h: bloodstream.media.Header, o: Order) -> Option<u64> {
     let best: Option<u64> = .None
     let most: u32 = 0
@@ -165,12 +170,25 @@ fn choose_sound(h: bloodstream.media.Header, o: Order) -> Option<u64> {
         if !o.hears(t) { continue }
         let score: u32 = if o.whole || t.is_known() { 4 } else { 1 }
         if o.sound == .Some(t.number) { score += 100 }
+        if !is_commentary(t) && !is_described(t) { score += 50 }
         if same_language(t.language, o.language) { score += 10 }
+        if same_country(t.language, o.language) { score += 8 }
         if t.is_default { score += 2 }
-        if std.text.lower(t.name).contains("commentary") { score -= 1 }
+        if t.original { score += 1 }
         if score > most { most = score; best = .Some(t.number) }
     }
     best
+}
+
+/// Many files say in the name of a track what it is for, and leave out the mark that is meant for it.
+priv fn is_commentary(t: bloodstream.media.Track) -> bool { t.commentary || std.text.lower(t.name).contains("commentary") }
+priv fn is_described(t: bloodstream.media.Track) -> bool {
+    let name = std.text.lower(t.name)
+    t.described || t.kind == .Audio && (name.contains("descriptive") || name.contains("audio description"))
+}
+priv fn is_for_deaf(t: bloodstream.media.Track) -> bool {
+    let name = std.text.lower(t.name)
+    t.for_deaf || t.kind == .Subtitles && (name.contains("sdh") || name.contains("hard of hearing"))
 }
 
 /// The sounds that the person can hear and the subtitles that the relay can read, to choose from.
@@ -178,7 +196,7 @@ fn choices(h: bloodstream.media.Header, o: Order) -> (Vec<Choice>, Vec<Choice>) 
     let (sounds, captions): (Vec<Choice>, Vec<Choice>) = ([], [])
     let (heard, read): (u64, u64) = (0, 0)
     for t in h.tracks {
-        let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced, place: if t.kind == .Subtitles { read } else { heard } }
+        let c = Choice { number: t.number, language: t.language.clone(), name: t.name.clone(), forced: t.forced, place: if t.kind == .Subtitles { read } else { heard }, commentary: is_commentary(t), described: is_described(t), for_deaf: is_for_deaf(t) }
         if t.kind == .Audio { heard += 1 }
         if t.kind == .Subtitles { read += 1 }
         if o.hears(t) { sounds.push(Choice { kind: sound_words(t.codec), ..c }) } else if t.has_pictures() || t.kind == .Subtitles && t.is_readable() && t.codec.starts_with("S_TEXT/") { captions.push(Choice { pictures: t.has_pictures(), ..c }) }
@@ -191,23 +209,6 @@ priv fn sound_words(codec: str) -> str {
     if codec.starts_with("A_AAC") { return "AAC" }
     if codec.starts_with("A_DTS") { return "DTS" }
     match codec { "A_AC3" => "Dolby Digital", "A_EAC3" => "Dolby Digital Plus", "A_TRUEHD" => "TrueHD", "A_OPUS" => "Opus", "A_FLAC" => "FLAC", "A_MPEG/L3" => "MP3", "A_MPEG/L2" => "MP2", _ => "" }
-}
-
-/// Files say "eng", "en" or "en-US", and "fre" or "fra".
-pub fn same_language(a: str, b: str) -> bool {
-    let (x, y) = (short_language(a), short_language(b))
-    !x.is_empty() && x == y
-}
-
-/// "en" for "eng" or "en-US", as add-ons and Whisper write languages. "" for one that nobody knows.
-fn short_language(code: str) -> str {
-    let c = std.text.lower(code.split("-")[0].trim())
-    match c {
-        "eng" => "en", "fre" | "fra" => "fr", "ger" | "deu" => "de", "spa" => "es", "ita" => "it", "por" | "pob" => "pt", "dut" | "nld" => "nl"
-        "swe" => "sv", "nor" | "nob" => "no", "dan" => "da", "fin" => "fi", "ice" | "isl" => "is", "pol" => "pl", "rus" => "ru", "ukr" => "uk"
-        "cze" | "ces" => "cs", "slo" | "slk" => "sk", "hun" => "hu", "rum" | "ron" => "ro", "gre" | "ell" => "el", "tur" => "tr", "ara" => "ar"
-        "heb" => "he", "hin" => "hi", "jpn" => "ja", "kor" => "ko", "chi" | "zho" => "zh", "und" => "", _ => c
-    }
 }
 
 /// Makes a film ready to be repacked: which tracks go in, and what they are.

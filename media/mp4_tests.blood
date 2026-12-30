@@ -34,13 +34,17 @@ priv fn trak(number: u32, scale: u32, what: (str, Vec<u8>), edits: Vec<u8>, tabl
 /// Six seconds: pictures at 25 a second, a whole one every two seconds, each shown two pictures late, which the edit takes back, and AAC in
 /// six channels, though its entry says two. Ten pictures lie in a chunk, and then twenty frames of sound.
 priv fn small_film() -> Vec<u8> {
+    film_with_sound(boxed("mp4a", joined([words([0, 1, 0, 0, (2 << 16) | 16, 0, 48_000 << 16]), boxed("esds", joined([words([0]), [3, 25, 0, 0, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x11, 0xB0, 6, 1, 2]]))])), "stsz")
+}
+
+/// The same with another sound, whose first entry is `sound`, and whose sizes are in a box called `sizes`.
+priv fn film_with_sound(move sound: Vec<u8>, sizes: str) -> Vec<u8> {
     let picture = boxed("avc1", joined([words([0, 1, 0, 0, 0, 0]), words([(1280 << 16) | 720]), Vec.filled(50, 0), boxed("avcC", [1, 100, 0, 40, 255, 225, 0, 0, 0, 0, 0, 0, 0])]))
-    let sound = boxed("mp4a", joined([words([0, 1, 0, 0, (2 << 16) | 16, 0, 48_000 << 16]), boxed("esds", joined([words([0]), [3, 25, 0, 0, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x11, 0xB0, 6, 1, 2]]))]))
     let (first, second): (Vec<u32>, Vec<u32>) = ([0, 15], [0, 15])
     for c in 0..15u32 { first.push(1000 + c * 30_000); second.push(1000 + c * 30_000 + 10_000) }
     let edits = boxed("edts", boxed("elst", words([0, 1, 6000, 1024, 1 << 16])))
     let one = trak(1, 12_800, ("vide", picture), edits, joined([boxed("stts", words([0, 1, 150, 512])), boxed("ctts", words([0, 1, 150, 1024])), boxed("stss", words([0, 3, 1, 51, 101])), boxed("stsc", words([0, 1, 1, 10, 1])), boxed("stsz", words([0, 1000, 150])), boxed("stco", words(first))]))
-    let two = trak(2, 48_000, ("soun", sound), [], joined([boxed("stts", words([0, 1, 300, 1024])), boxed("stsc", words([0, 1, 1, 20, 1])), boxed("stsz", words([0, 400, 300])), boxed("stco", words(second))]))
+    let two = trak(2, 48_000, ("soun", sound), [], joined([boxed("stts", words([0, 1, 300, 1024])), boxed("stsc", words([0, 1, 1, 20, 1])), boxed(sizes, words([0, 400, 300])), boxed("stco", words(second))]))
     boxed("moov", joined([boxed("mvhd", words([0, 0, 0, 1000, 6000, 0, 0, 0])), one, two]))
 }
 
@@ -69,6 +73,35 @@ test "each part of an MP4 has its own pictures and its own sound, and what a sou
     let b = m.frames(parts[1], .None, [1, 2], .None)
     assert [f for f in b if f.track == 1].len() == 50 && [f for f in b if f.track == 2].len() == 112 && b[0].time == 4_000_000
     assert m.first_frames(2, 3).len() == 3 && m.first_frames(9, 3).is_empty()
+}
+
+/// The entry of a sound of the kind `kind`, that says two channels, with `inside` after its head.
+priv fn entry(kind: str, move inside: Vec<u8>) -> Vec<u8> { boxed(kind, joined([words([0, 1, 0, 0, (2 << 16) | 16, 0, 48_000 << 16]), inside])) }
+
+test "Opus in an MP4 is read as a decoder wants it, and written again it is the same" {
+    let stereo: Vec<u8> = [0, 2, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0xFF, 0x00, 0]
+    let six: Vec<u8> = [0, 6, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0, 0, 1, 4, 2, 0, 4, 1, 2, 3, 5]
+    for (said, channels) in [(stereo, 2u32), (six, 6)] {
+        let .Some(m) = Mp4.read(film_with_sound(entry("Opus", boxed("dOps", said.clone())), "stsz")) else { assert false; return }
+        let t = m.header.tracks[1]
+        assert t.codec == "A_OPUS" && t.channels == channels && t.rate == 48_000.0 && t.setup.view_of().starts_with(b"OpusHead") && t.setup.len() == said.len() + 8
+        // How much to skip at first stands the other way round there.
+        assert t.setup[10] == 0x38 && t.setup[11] == 0x01 && m.first_frames(2, 3).len() == 3
+        assert opus(t)? == boxed("dOps", said)
+    }
+}
+
+test "a sound of an MP4 that nothing here reads is still a sound of the film" {
+    let short: Vec<u8> = [0, 2, 1]
+    let half: Vec<u8> = [0, 6, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0, 0, 1, 4, 2, 0]
+    let vorbis = joined([words([0]), [3, 25, 0, 0, 0, 4, 17, 0xDD, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x11, 0xB0, 6, 1, 2]])
+    for e in [entry("alac", []), entry("lpcm", []), entry("enca", []), entry("Opus", []), entry("Opus", boxed("dOps", short)), entry("Opus", boxed("dOps", half)), entry("mp4a", boxed("esds", vorbis))] {
+        let .Some(m) = Mp4.read(film_with_sound(e.clone(), "stsz")) else { assert false; return }
+        assert m.header.tracks.len() == 2 && m.header.tracks[1].kind == .Audio && m.header.tracks[1].codec == "A_OTHER" && !m.header.tracks[1].is_known()
+    }
+    // The same for one that could be read, in a file that says nowhere how large its frames are.
+    let .Some(lost) = Mp4.read(film_with_sound(entry("ac-3", []), "none")) else { assert false; return }
+    assert lost.header.tracks.len() == 2 && lost.header.tracks[1].codec == "A_OTHER" && lost.first_frames(2, 3).is_empty()
 }
 
 test "a damaged MP4 is refused, or read as far as it makes sense, and never ends the program" {

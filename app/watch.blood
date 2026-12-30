@@ -160,10 +160,16 @@ pub fn App.take_sources(mut a: App, base: str, video: str, came: Vec<bloodstream
     }
 }
 
+/// The language `code` as the names of releases are read: "por" for the "pt-BR" that a film says and that somebody chose in it.
+fn release_language(code: str) -> str {
+    for l in LANGUAGES { if bloodstream.relay.same_language(l, code) { return l.clone() } }
+    code.clone()
+}
+
 pub fn App.wants(a: App) -> bloodstream.core.Wants {
     let failed: Vec<str> = if a.is_watching() { a.watch[0].failed.clone() } else { [] }
     let (quality, like): (bloodstream.core.Quality, Option<bloodstream.core.Source>) = if a.is_watching() && a.watch[0].picked is .Some(p) { (p.quality, .Some(p.like.clone())) } else { (a.settings.quality, .None) }
-    bloodstream.core.Wants { quality, like, size: a.settings.size, speech: a.wants_sound(), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
+    bloodstream.core.Wants { quality, like, size: a.settings.size, speech: release_language(a.wants_sound()), order: [x.name.clone() for x in a.settings.addons], failed, seconds: a.length_told(), speed: a.library.speed }
 }
 
 /// How long the add-ons say that it is, in seconds, for what plays or for the page that is open. An episode is shorter than a film.

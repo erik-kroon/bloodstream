@@ -38,6 +38,9 @@ This page describes the newest code. The download is version 0.1.7, and this cam
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 - **A film goes on by itself after the network was away,** where it was, also when you changed to another one.
 - **Films through your VPN only,** if you choose that in Settings. While it is off, nothing is fetched.
+- **A film does not begin with a commentary,** or with a voice that tells what is to be seen, unless you choose it or there is nothing else. The menu says which sounds and subtitles are such, where the file does.
+- **Portuguese as in Brazil, or Chinese in either script:** the menu tells them apart where the file does, and a show keeps the one you chose.
+- **An MP4 with Opus sound goes to a television with its sound.** One whose sound cannot be read gives way to another source, and does not play silently. This has not been tried on a real television yet.
 
 ### Linux
 

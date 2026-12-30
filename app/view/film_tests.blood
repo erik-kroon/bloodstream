@@ -280,6 +280,17 @@ test "languages go by their names" {
     assert language_name("pt-BR") == "Portuguese (Brazil)" && language_name(" en-US ") == "English"
     assert language_name("") == "Unknown language" && language_name("und") == "Unknown language"
     assert language_name("xx") == "Language “xx”"
+    assert language_name("zh-Hant-HK") == "Chinese (Traditional)" && language_name("cmn-Hans") == "Chinese (Simplified)" && language_name("cmn") == "Chinese" && language_name("yue") == "Cantonese"
+}
+
+test "the menu says what a track is for, and not twice" {
+    let c = bloodstream.relay.Choice { number: 1, language: "eng" }
+    let says: fn(bloodstream.relay.Choice) -> str = { c => choice_words(c).1 }
+    assert says(c) == "" && says(bloodstream.relay.Choice { kind: "TrueHD", ..c.clone() }) == "TrueHD" && says(bloodstream.relay.Choice { forced: true, ..c.clone() }) == "Forced" && says(bloodstream.relay.Choice { name: "Full", forced: true, ..c.clone() }) == "Forced · Full"
+    assert says(bloodstream.relay.Choice { kind: "Dolby Digital", commentary: true, ..c.clone() }) == "Commentary"
+    assert says(bloodstream.relay.Choice { name: "Director’s Commentary", commentary: true, ..c.clone() }) == "Director’s Commentary"
+    assert says(bloodstream.relay.Choice { name: "SDH", for_deaf: true, ..c.clone() }) == "SDH" && says(bloodstream.relay.Choice { for_deaf: true, ..c.clone() }) == "With sounds"
+    assert says(bloodstream.relay.Choice { described: true, ..c }) == "Tells what is seen"
 }
 
 test "the times read as a clock" {

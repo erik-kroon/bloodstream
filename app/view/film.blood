@@ -422,7 +422,7 @@ priv fn captions_switch(a: App, w: Watching) -> Msg {
     if w.captions != .Off { return .PickCaptions(.Off) }
     let want = { let kept = a.wants_captions(); if kept.is_empty() { a.settings.subtitles.clone() } else { kept } }
     if a.captions_in(want) is .Some(which) { return .PickCaptions(which) }
-    let inside: Vec<bloodstream.relay.Choice> = if w.playable is .Some(p) { [c.clone() for c in p.captions if !is_forced(c) && !(c.pictures && a.is_casting())] } else { [] }
+    let inside: Vec<bloodstream.relay.Choice> = if w.playable is .Some(p) { [c.clone() for c in p.captions if !is_forced(c) && !c.commentary && !(c.pictures && a.is_casting())] } else { [] }
     for c in inside { if !c.pictures { return .PickCaptions(.Inside(c.number)) } }
     if !w.offered.is_empty() { return .PickCaptions(.Outside(0)) }
     if !inside.is_empty() { return .PickCaptions(.Inside(inside[0].number)) }
