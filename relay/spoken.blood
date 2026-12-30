@@ -24,11 +24,35 @@ pub fn Relay.spoken_at(r: Relay, key: str, at: f64, keep: () -> bool) -> Option<
     heard_in(track, frames, bytes, (plan.tick_ns, plan.zero), (to, last))
 }
 
+/// The lines of the subtitles `track` inside the film `key`, as far as they are known. Those from `within.0` to `within.1` seconds of it are
+/// read first where nobody has yet, for as long as `keep` says.
+pub fn Relay.lines_around(r: Relay, key: str, track: u64, within: (f64, f64), keep: () -> bool) -> Vec<bloodstream.media.Line> needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } {
+    let todo: Vec<(u64, Plan)> = r.films.with_mutex { mut all =>
+        let out: Vec<(u64, Plan)> = []
+        let .Some(k) = all.find_index({ f => f.key == key }) else { return [] }
+        if all[k].parts.is_empty() { return [] }
+        for i in all[k].part_at(within.0)..all[k].part_at(within.1) + 1 { if !all[k].heard.contains(i) && move all[k].plan(i) is .Some(p) { out.push((i, p.reaching(all[k].size))) } }
+        out
+    }
+    for (i, p) in todo {
+        let read: Option<Vec<(u64, bloodstream.media.Line)>> = match (try p.words_after(r.engine, -1.0, keep)) { .Ok(w) => .Some(w.lines.clone()), .Err(_) => .None }
+        let .Some(lines) = read else { break }
+        r.films.with_mutex { mut all => if all.find_index({ f => f.key == key }) is .Some(k) { all[k].keep(i, lines) } }
+    }
+    r.films.with_mutex { mut all =>
+        for f in all { if f.key == key { for l in f.lines { if l.0 == track { return l.1.clone() } } } }
+        []
+    }
+}
+
 /// Whether the sound that plays can be listened to: it is of a kind that is read here.
 fn Film.listens(f: Film) -> bool {
     let .Some(t) = f.header.tracks.find_index({ t => t.number == f.sound && t.kind == .Audio }) else { return false }
-    match bloodstream.sound.Source.of(f.header.tracks[t]) { .Some(s) => !(s.kind is .Flac), .None => false }
+    is_heard(f.header.tracks[t])
 }
+
+/// Whether the sound of the track `t` is of a kind that is read here.
+fn is_heard(t: bloodstream.media.Track) -> bool { match bloodstream.sound.Source.of(t) { .Some(s) => !(s.kind is .Flac), .None => false } }
 
 /// The frames of the sound `track` in a part, and the bytes that they lie in.
 priv fn Plan.sound_of(p: Plan, e: bloodstream.engine.Engine, track: u64, keep: () -> bool) -> (Vec<bloodstream.media.Frame>, Vec<u8>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll } fails { Trouble } {

@@ -15,6 +15,7 @@ A native Mac app in Blood: find a film or a show, press Play, and watch it while
 | `engine` | Talks to the torrent engine over a socket. `engine/host` is that engine, BloodTorrent's, in a process of its own |
 | `relay` | The server on this Mac that AVPlayer asks: hands on an MP4, and repacks a Matroska file while it plays. For a television it opens a door of its own to the network, in `abroad.blood`, for as long as a film is there. `live.blood` hands out a channel that comes in one piece, which a worker in `app/endless.blood` listens to. `spoken.blood` hands the sound of a part to whoever listens to what is said |
 | `player` | AVFoundation on a Mac (`mac.blood`), libmpv on Linux (`mpv.blood`), and how a film is sent to another place in it: see `course.blood`. `airplay.blood` hands it to an Apple TV. Hands out pictures, which say when it is there |
+| `ear` | The only file in Swift, `ear.swift`: Apple hands out macOS’s speech model to Swift alone. A small program beside ours, which writes down the words of a sound file with their times. `app/overhearing.blood` runs it to match subtitles to the sound |
 | `window` | What macOS knows of the windows: full screen, the lights, the layer that the film plays on, and its panels to save and choose a file |
 | `wishes` | Media keys, headsets, Control Center, and the app's menu. `wishes/linux` is the same on Linux: D-Bus, written in Blood, for MPRIS, and for a screen that stays on while a film plays |
 | `app` | The window. `model` is the state, `update` and `watch` change it, `view/` draws it, `jobs` names the work for others. `made` and `hearing` make subtitles by listening. `lifeline` has a film go on when its bytes stopped coming: it asks the film’s server before it blames a source, and macOS never says that a connection is dead. `tunnel` has films come through one VPN only, which the engine keeps to |
@@ -50,7 +51,7 @@ A bare `blood check` also checks the program inside the engine's package, which 
 
 ## Rules
 
-- Blood only. No C, Objective-C, Swift or Python in the repository, and shell only in `scripts/`.
+- Blood only, but for `ear/ear.swift`. No C, Objective-C, other Swift or Python in the repository, and shell only in `scripts/`.
 - The Blood skill comes first: `~/.claude/skills/blood/SKILL.md`, then `references/language.md` and `references/traps.md`. Bloodshot is the model for style: [its guide](https://github.com/anomalyco/bloodshot/blob/dev/docs/style.md).
 - `blood-lint.json` allows nothing. No file over 750 lines, no `util`, no public function with six parameters, no public item in a test.
 - Every file begins with a `///` that says what it is for. Comments say why, in short, plain, friendly words.

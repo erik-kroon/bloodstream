@@ -26,6 +26,8 @@ pub enum Job {
     /// Listens to the film `key` from `at` seconds of it on, for a while, and writes down what is said: see `hearing.blood`. `round`
     /// is the listening that the window wants, and it ends once another is wanted.
     Listen { key: str, at: f64, task: bloodstream.words.Task, round: u64 }
+    /// Finds where the subtitles belong by what is said: see `overhearing.blood`.
+    Match(MatchOrder)
     /// Has the first minute of the next episode here before the one that plays is over: see `App.may_fetch_next`. What the relay
     /// makes of it depends on the language of the person, and what is left of the episode that plays comes first.
     Ahead { source: bloodstream.core.Source, video: str, language: str, playing: Played, try_number: u64 }
@@ -101,6 +103,7 @@ pub enum Done {
     Status { try_number: u64, torrent: bloodstream.engine.Torrent }
     Painted { of: (str, u64, u32), at: f64, made: bloodstream.relay.Painted }
     Heard { round: u64, news: Heard }
+    Matched { round: u64, what: Matched }
     Devices(Vec<bloodstream.engine.Device>)
     /// `begins` when it is the answer to a film that was sent there, and not to a question how that goes.
     Casting { begins: bool, now: Result<bloodstream.engine.Casting, bloodstream.engine.Trouble> }
@@ -131,7 +134,7 @@ pub enum Lane { Web, Pictures, Engine, Status, Remote, Disk, Listen }
 pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Picture { .. } | .Stock { .. } => .Pictures
-        .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } => .Engine
+        .Open { .. } | .Ahead { .. } | .Keep(_) | .Cast(_) | .Beam(_) | .Devices | .Paint { .. } | .Match(_) => .Engine
         // Not among the posters and lists, which all wait for a network that is away. What the add-on is asked goes there, for the same reason.
         .Line(.Ask { .. }) | .Status { .. } | .CastStatus | .Outside { .. } | .TogetherOpen { .. } | .TogetherHear { .. } | .Tunnels => .Status
         .TogetherSay { .. } => .Remote

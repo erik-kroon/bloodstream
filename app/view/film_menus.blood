@@ -74,9 +74,9 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
     let (inside, sounds, sound) = match w.playable { .Some(p) => (p.captions.clone(), p.sounds.clone(), p.sound), .None => (empty.clone(), empty, 0u64) }
     v.col("subtitles", ui.Box { w: .Fixed { pt: MENU_W }, gap: 1.0 }) { mut v =>
         menu_heading(mut v, "heading", "Subtitles")
-        // The row under the list takes its room from the list, so that large letters above the menu still have theirs.
-        let sizes = has_letters(a, w)
-        v.scroll("list", ui.Box { max_h: std.num.max(list_height(a) - if sizes { LETTERS_H } else { 0.0 }, 120.0), gap: 1.0 }) { mut v =>
+        // The rows under the list take their room from the list, so that large letters above the menu still have theirs.
+        let below = timing_height(a, w) + if has_letters(a, w) { LETTERS_H } else { 0.0 }
+        v.scroll("list", ui.Box { max_h: std.num.max(list_height(a) - below, 80.0), gap: 1.0 }) { mut v =>
             // On a television those that went along are on, and pictures cannot be chosen.
             let there = a.is_casting()
             let on = a.captions_on()
@@ -95,7 +95,8 @@ priv fn captions_menu(a: App, w: Watching, mut v: ui.View<Msg>) {
             } else if inside.is_empty() && w.offered.is_empty() { menu_note(mut v, "none", "There are no subtitles for this one.", MENU_W - 4.0) }
             if there && inside.any({ c => c.pictures }) { v.spacer("before", .Fixed { pt: 1.0 }, .Fixed { pt: 4.0 }); menu_note(mut v, "pictures", "This film also has subtitles that are pictures. A television cannot show those.", MENU_W - 24.0) }
         }
-        if sizes { letters_row(a, mut v) }
+        timing_rows(a, w, mut v)
+        if has_letters(a, w) { letters_row(a, mut v) }
     }
     let stereo = a.in_stereo()
     if sounds.len() > 1 || stereo is .Some(_) {

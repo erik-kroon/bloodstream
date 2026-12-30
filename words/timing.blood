@@ -1,0 +1,199 @@
+/// Where subtitles belong. The words that were heard in a stretch of a film are looked for in the lines around it. Neither has to be
+/// right: a word that was misheard is still like the one that is written, and lines leave some of what is said out. Every word that is
+/// alike says how far it is from its line, and where most of them agree, that is how much later or sooner the lines belong.
+namespace bloodstream.words
+
+/// What was heard, a word or a few, and from when to when it is said, in seconds.
+@derive(Eq, Show)
+pub struct Word { pub from: f64, pub to: f64, pub text: str }
+
+/// What came of looking for what was heard in the lines.
+@derive(Copy, Eq, Show)
+pub enum Fit {
+    /// The lines belong so many seconds later than they say, or sooner when it is less than 0.
+    By(f64)
+    /// Too little is said there to tell.
+    Quiet
+    /// What is said is not in the lines, or is in several places of them.
+    Nowhere
+}
+
+/// One word by itself, when it is said, and the how-manieth of its line it is.
+struct Said { text: str, at: f64, nth: u64 }
+
+/// The heard word `heard` is like one of the lines, which is `by` seconds away from it. `weight` is how much that says.
+@derive(Copy)
+struct Vote { heard: u64, by: f64, weight: f64, nth: u64 }
+
+/// Words that agree are no further apart than this: nobody knows exactly when in a line a word is said.
+priv const LOOSE: f64 = 0.8
+/// How finely it looks for the place where most agree.
+priv const STEP: f64 = 0.1
+/// Another place that is so far away is another one.
+priv const APART: f64 = 2.0
+/// So many words have to be heard, and so many of them, and this share, have to be in the lines.
+priv const FEWEST: u64 = 4
+priv const SHARE: f64 = 0.3
+/// The best place has to be so much better than the second best.
+priv const PLAINLY: f64 = 1.5
+/// About how long a letter takes to say, in seconds. Lines stay longer than what is said in them.
+priv const LETTER: f64 = 0.085
+
+/// How much later the `lines` belong, so that they fit what was `heard`, and no more than `most` seconds either way.
+pub fn fit(lines: [bloodstream.media.Line], heard: [Word], most: f64) -> Fit {
+    let said: Vec<Said> = []
+    for w in heard { add_words(mut said, w.text, w.from, w.to - w.from) }
+    if said.len() < FEWEST { return .Quiet }
+    let (first, last) = (said[0].at, said[0].at)
+    for s in said { first = std.f64.min(first, s.at); last = std.f64.max(last, s.at) }
+    let written: Vec<Said> = []
+    for l in lines { if l.to >= first - most - LOOSE && l.from <= last + most + LOOSE { add_words(mut written, l.text, l.from, l.to - l.from) } }
+    let votes = votes_of(said, written, most)
+    let (best, sum) = strongest(votes, most, .None)
+    let (_, second) = strongest(votes, most, .Some(best))
+    let agreed = agreeing(votes, best)
+    if agreed.len() < FEWEST || agreed.len().to_f64() < SHARE * said.len().to_f64() || sum < second * PLAINLY { return .Nowhere }
+    // Around the middle of those that agree, some more may.
+    let by = middle(agreed)
+    .By(std.f64.clamp(middle(agreeing(votes, by)), -most, most))
+}
+
+/// Reads what the listener wrote: a line for each word, "FROM TO WORD" with tabs between. A line that is not like that is left out.
+pub fn words_in(bytes: [u8]) -> Vec<Word> {
+    let text = std.text.from_utf8_lossy(bytes)
+    let out: Vec<Word> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 3 { continue }
+        let (from, to) = ((try std.num.parse_f64(parts[0])).ok() ?? -1.0, (try std.num.parse_f64(parts[1])).ok() ?? -1.0)
+        let said = parts[2].trim()
+        if from >= 0.0 && to >= from && to < 1e7 && !said.is_empty() { out.push(Word { from, to, text: said }) }
+    }
+    out
+}
+
+/// The words of a line that are said, in small letters, without who says them, sounds in brackets, and songs. An apostrophe is no letter,
+/// since not everybody writes it. In a language without spaces each sign counts as a word.
+fn spoken_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let shut: u32 = 0
+    for line in text.lines() {
+        if line.contains("♪") || line.contains("♫") { continue }
+        let word: str = ""
+        for c in without_speaker(line).chars() {
+            if shut != 0 { if c == shut { shut = 0 }; continue }
+            if c == '[' || c == '(' { shut = if c == '[' { ']' } else { ')' } }
+            if c == '\'' || c == 0x2019 || c == 0x2BC { continue }
+            let alone = is_a_word(c)
+            if alone || !(is_marked(c) || std.text.is_alphanumeric(c)) { if !word.is_empty() { out.push(std.text.lower(std.mem.take(mut word))) } }
+            if alone { let sign: str = ""; sign.push_char(c); out.push(sign) } else if is_marked(c) || std.text.is_alphanumeric(c) { word.push_char(c) }
+        }
+        if !word.is_empty() { out.push(std.text.lower(word)) }
+    }
+    out
+}
+
+/// "- BARBARA: No." without the name, which is written in capitals. "He said: go." stays.
+priv fn without_speaker(line: str) -> str {
+    let .Ok(i) = (try line.find(":")) else { return line.clone() }
+    let name = line[..i].clone()
+    if i > 30 || name != std.text.upper(name) || name == std.text.lower(name) { line.clone() } else { line[i + 1..].clone() }
+}
+
+/// Chinese, Japanese and Thai have no spaces between words.
+priv fn is_a_word(c: std.text.Char) -> bool { (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0x0E00 && c <= 0x0E7F) || (c >= 0x20000 && c <= 0x3FFFF) }
+
+/// Marks that belong to the letter before them, as in the languages of India, or as accents that are written by themselves.
+priv fn is_marked(c: std.text.Char) -> bool { (c >= 0x0300 && c <= 0x036F) || (c >= 0x0900 && c <= 0x0DFF && c != 0x0964 && c != 0x0965) }
+
+/// Adds the words of `text`, which begins at `from`, each at about the time it is said.
+priv fn add_words(mut out: Vec<Said>, text: str, from: f64, length: f64) {
+    let words = spoken_words(text)
+    let letters: u64 = 0
+    for w in words { letters += w.len() }
+    let long = std.f64.min(length, letters.to_f64() * LETTER)
+    let before: u64 = 0
+    for i in 0..words.len() {
+        out.push(Said { text: words[i].clone(), at: from + long * before.to_f64() / letters.to_f64(), nth: i })
+        before += words[i].len()
+    }
+}
+
+/// Every pair of a word that was heard and one that is written and like it. A word that is there often says little.
+priv fn votes_of(said: [Said], written: [Said], most: f64) -> Vec<Vote> {
+    let (often_said, often_written) = (counts(said), counts(written))
+    let out: Vec<Vote> = []
+    for i in 0..said.len() {
+        for w in written {
+            let by = said[i].at - w.at
+            if by.abs() > most + LOOSE { continue }
+            let like = likeness(said[i].text, w.text)
+            if like == 0.0 { continue }
+            let often = (often_said.get_cloned_str(said[i].text) ?? 1) * (often_written.get_cloned_str(w.text) ?? 1)
+            out.push(Vote { heard: i, by, weight: like / often.to_f64().sqrt(), nth: w.nth })
+        }
+    }
+    out
+}
+
+priv fn counts(all: [Said]) -> std.Map<str, u64> {
+    let out: std.Map<str, u64> = std.Map.new()
+    for s in all { let n = out.get_cloned_str(s.text) ?? 0; let _ = out.insert(s.text.clone(), n + 1) }
+    out
+}
+
+/// 1 for the same word, less for one that is only like it, such as "Barbra" for "Barbara", and 0 for another one.
+priv fn likeness(a: str, b: str) -> f64 {
+    if a == b { return 1.0 }
+    let (short, long) = (std.num.min(a.len(), b.len()), std.num.max(a.len(), b.len()))
+    // In short words one letter makes another word.
+    if short < 4 { return 0.0 }
+    let wrong = std.text.damerau_levenshtein(a, b, long / 4) ?? return 0.0
+    0.8 * (1.0 - wrong.to_f64() / long.to_f64())
+}
+
+/// The place that most votes are near, and how strong they are there. Each word that was heard counts once. With `but` only places far
+/// from that one count.
+priv fn strongest(votes: [Vote], most: f64, but: Option<f64>) -> (f64, f64) {
+    let (best, sum): (f64, f64) = (0.0, 0.0)
+    for k in 0..(2.0 * most / STEP).round().to_u64() + 1 {
+        let at = k.to_f64() * STEP - most
+        if but is .Some(b) && (at - b).abs() < APART { continue }
+        let (all, one, heard): (f64, f64, u64) = (0.0, 0.0, 0)
+        for v in votes {
+            if v.heard != heard { all += one; one = 0.0; heard = v.heard }
+            one = std.f64.max(one, nearness(v, at))
+        }
+        all += one
+        if all > sum { best = at; sum = all }
+    }
+    (best, sum)
+}
+
+/// How much a vote says for the place `at`: all of its weight when it is right there, and less further away.
+priv fn nearness(v: Vote, at: f64) -> f64 { let far = (v.by - at).abs(); if far > LOOSE { 0.0 } else { v.weight * (1.0 - 0.5 * far / LOOSE) } }
+
+/// The votes for the place `at`, the best one of each word that was heard.
+priv fn agreeing(votes: [Vote], at: f64) -> Vec<Vote> {
+    let out: Vec<Vote> = []
+    for v in votes {
+        if nearness(v, at) == 0.0 { continue }
+        let n = out.len()
+        if n > 0 && out[n - 1].heard == v.heard { if nearness(v, at) > nearness(out[n - 1], at) { out[n - 1] = v } } else { out.push(v) }
+    }
+    out
+}
+
+/// The first word of a line counts most, since the line says when that is said. When the others are said is only reckoned.
+priv fn trust(v: Vote) -> f64 { let n = (1 + v.nth).to_f64(); 1.0 / (n * n) }
+
+/// The middle one of the votes, by how much they are trusted.
+priv fn middle(move votes: Vec<Vote>) -> f64 {
+    if votes.is_empty() { return 0.0 }
+    votes.sort_by { a, b => if a.by < b.by { .Less } else if a.by > b.by { .Greater } else { .Equal } }
+    let all: f64 = 0.0
+    for v in votes { all += trust(v) }
+    let sum: f64 = 0.0
+    for v in votes { sum += trust(v); if sum * 2.0 >= all { return v.by } }
+    votes[votes.len() - 1].by
+}

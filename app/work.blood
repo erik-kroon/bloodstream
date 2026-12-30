@@ -48,6 +48,7 @@ priv fn staff_engine(jobs: std.sync.Receiver<Job>, out: std.sync.Sink<Done>, too
                         if behind { let _ = r.look_behind(key, track, at) }
                         Option<Done>.Some(.Painted { of: (key.clone(), track, wide), at, made: r.paint(key, track, at, wide) })
                     }
+                    .Match(o) => Option<Done>.Some(.Matched { round: o.round, what: match_job(tools, r, mine, o) })
                     other => do_job(other, tools, mine)
                 }
             }
@@ -97,7 +98,7 @@ priv fn do_job(job: Job, tools: Tools, hands: Hands) -> Option<Done> needs { blo
         // These too: the relay hands the film to the television, looks at one that is kept, and paints subtitles.
         .Cast(_) | .Beam(_) | .Keep(_) | .Paint { .. } => .None
         // Only the lane that listens has what it listens with.
-        .Listen { .. } => .None
+        .Listen { .. } | .Match(_) => .None
         .KeepWords { hash, file, order } => .Some(.KeptWords { video: order.video.clone(), hash: hash.clone(), language: match tools.places.kept_words(hash, file) { .Some(path) => keep_words(shelf, WordsOrder { path, ..order.clone() }), .None => "" } })
         .CastStatus => .Some(.Casting { begins: false, now: try e.casting() })
         .CastOrder { action, value } => .Some(.Casting { begins: false, now: try e.order(action, value) })

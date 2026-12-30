@@ -145,7 +145,7 @@ pub fn Hands.take_asks(h: Hands) -> (Option<u64>, bool) { h.now.with_mutex { mut
 /// An `Open`, a `Status` or an `Ahead` for a try that nobody waits for any more.
 pub fn Hands.is_old(h: Hands, job: Job) -> bool {
     let (current, coming, keep) = h.now.with_mutex { mut n => (n.try_number, n.coming, n.keep) }
-    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
+    match job { .Open { try_number, .. } | .Status { try_number, .. } => try_number != current, .Match(o) => o.try_number != current, .Ahead { try_number, .. } => try_number != coming, .Keep(o) => o.number != keep, .Listen { round, .. } => !h.wants_listen(round), _ => false }
 }
 
 pub fn Hands.stop(h: Hands) { h.stopping.with { s => s.store(true, .Release) } }

@@ -56,6 +56,8 @@ pub enum Msg {
     Undo
     /// The subtitles so many seconds later, or sooner.
     ShiftWords(f64)
+    /// The subtitles to where what they say is said: see `matching.blood`.
+    MatchWords
     /// Past the intro, or whatever else is offered to be skipped.
     SkipPart
     SeekTo(f32)
@@ -130,7 +132,7 @@ pub enum Msg {
 pub fn Msg.is_press(m: Msg) -> bool { !(m is .Woke | .Ready | .Frame | .Second | .Resized { .. } | .Moved | .Dragged(_) | .Aim { .. } | .Step(_) | .Press | .AddonTyped(_) | .FloatHeld(_) | .FloatOver(_) | .FloatSized { .. }) }
 
 /// What somebody does to a film brings its controls back, so that they see what it did.
-pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .PickSound(_) | .PickQuality(_) | .InStereo(_) }
+pub fn Msg.wakes_film(m: Msg) -> bool { m is .Moved | .PlayPause | .Skip(_) | .Chapter(_) | .SeekTo(_) | .Aim { .. } | .Volume(_) | .VolumeHeld(_) | .Louder(_) | .Mute | .Full | .OpenMenu(_) | .PickCaptions(_) | .ShiftWords(_) | .MatchWords | .PickSound(_) | .PickQuality(_) | .InStereo(_) }
 
 /// The first things to do: who the add-ons are.
 pub fn App.begin(mut a: App) { a.engine_gone_at = a.now; for x in a.addons({ x => x.catalogs }) { a.jobs.push(.Manifest { base: x.base.clone() }) } }
@@ -194,6 +196,7 @@ pub fn App.hear(mut a: App, msg: Msg) {
         .Chapter(on) => if a.is_watching() && a.watch[0].chapter_beside(on) is .Some(to) { a.seek(to) }
         .Undo => a.undo_leap()
         .ShiftWords(by) => a.shift_words(by)
+        .MatchWords => a.match_words()
         .SkipPart => if a.skippable() is .Some(p) { a.seek(p.to) }
         .SeekTo(to) => a.seek(to.to_f64())
         .Aim { at, held } => a.aim(at, held)
@@ -556,6 +559,7 @@ pub fn App.land(mut a: App, done: Done) {
         .Together { hash, heard } => a.take_together(hash, heard)
         .Painted { of, at, made } => a.take_painted(of, at, made)
         .Heard { round, news } => a.take_heard(round, news)
+        .Matched { round, what } => a.take_matched(round, what)
         .Devices(all) => if a.is_watching() { a.watch[0].devices = all.clone(); a.watch[0].looking = false }
         .Casting { begins, now } => a.take_casting(begins, now)
         .Beam(got) => a.take_address(got)

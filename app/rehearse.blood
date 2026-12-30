@@ -185,6 +185,27 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
             if first { a.hear(.PickCaptions(.Made(if rest == "english" { .English } else { .Same }))) }
             .Happened(if a.can_make_captions() { "the menu offers them." } else { "the menu would not offer them, since there are subtitles in the language of the person." })
         }
+        // Subtitles of an add-on by their place in the menu, or those inside the film with `inside:TRACK`.
+        "words" | "inside" => {
+            if !a.is_watching() { return .Failed("no film plays.") }
+            let n = ((try std.num.parse_u64(rest)).ok() ?? 0)
+            if first { a.hear(.PickCaptions(if word == "inside" { .Inside(n) } else { .Outside(n) })) }
+            if word == "inside" || !a.watch[0].lines.is_empty() { .Happened("${a.watch[0].lines.len()} lines.") } else { .Waiting }
+        }
+        // As if the subtitles of the add-on came so many seconds too late, to see that they are matched again.
+        "late" => {
+            if !a.is_watching() || a.watch[0].lines.is_empty() { return .Failed("there are no subtitles of an add-on.") }
+            let by = (try std.num.parse_f64(rest)).ok() ?? 0.0
+            for l in mut a.watch[0].lines { l.from += by; l.to += by }
+            .Happened("")
+        }
+        // Has the subtitles matched to the sound, and says by how much they were moved.
+        "match" => {
+            if !a.is_watching() { return .Failed("no film plays.") }
+            if !a.can_match_words() { return .Failed("the menu does not offer it. ${describe_watch(a)}") }
+            if first { a.watch[0].shift = 0.0; a.hear(.MatchWords); return if a.watch[0].matching.round == 0 { .Failed(a.notice.clone()) } else { .Waiting } }
+            if a.watch[0].matching.round != 0 { .Waiting } else { .Happened("at ${a.watch[0].time.to_u64()} s: ${a.notice}") }
+        }
         // As if somebody pasted it into the search field, as with an invite.
         "paste" => {
             if first { let end = a.typed.value.len(); a.hear(.Typed(ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: end, caret: end }, text: rest.clone() })) }
@@ -229,7 +250,7 @@ priv fn rehearse_act(mut a: App, mut r: ui.app.Runner<Win, Msg>, s: Script, step
         "close" => { a.hear(.CloseFilm); .Happened("") }
         // The large window, while the film floats: closed by its red light, and wanted again by a click in the Dock.
         "pages" => { if rest == "closed" { a.hear(.CloseAll) } else { a.grant_wish(.Pages) }; .Happened(if a.hides_pages() { "only the small window is there." } else { "" }) }
-        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|off|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON vpn:NAME captions:made|english pages:closed|back close.")
+        _ => .Failed("there is no such step. Steps are wait:SECONDS search:WORDS open:N title:ID play until:home|playing|there|cast|off|back|kept|failed|words|together kept:N carry:save|bring twice cast:PORT seek:SECONDS keys:down+return+cmd-1 type:WORDS words:N inside:TRACK late:SECONDS match paste:TEXT point:X,Y down up shot:FILE shot-float:FILE use:ADDON vpn:NAME captions:made|english pages:closed|back close.")
     }
 }
 

@@ -38,6 +38,7 @@ This page describes the newest code. The download is version 0.1.7, and this cam
 - **The window with a film stays over your other apps,** if you choose that with a right click on the film or in Settings.
 - **A film goes on by itself after the network was away,** where it was, also when you changed to another one.
 - **Films through your VPN only,** if you choose that in Settings. While it is off, nothing is fetched.
+- **Subtitles are matched to the sound** with one press in their menu, on a Mac with macOS 26 or later, and moved by a tenth of a second at a time.
 
 ### Linux
 
@@ -92,14 +93,14 @@ One thing before that: Bloodstream has no films of its own. It comes with a few 
 
 <p align="center">
 <img src="docs/images/intro.png" width="49%" alt="The beginning of an episode, with an offer in the corner to skip the intro">
-<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left with four sizes under them, and the sounds of the film with their kinds on the right">
+<img src="docs/images/captions.png" width="49%" alt="The menu over a film: subtitles from the film and from add-ons on the left, under them their timing, the button that matches them to the sound and four sizes, and the sounds of the film with their kinds on the right">
 </p>
 
 - **Jump anywhere.** The picture follows while you hold the bar. A part that is not here yet begins once two seconds of it are.
 - **Undo a jump.** Command-Z goes back to where a far one began.
 - **Chapters** show on the bar with their names.
 - **Skip the intro or the recap** of an episode with Return. Where the file does not say where it is, a list that people make together does, for some 3,900 shows. Or have intros, recaps and credits skipped **by themselves:** choose that in **Settings**. Command-Z goes back when it was wrong.
-- **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? `[` and `]` move them by a quarter of a second.
+- **Subtitles** come from inside the film or from OpenSubtitles, and yours is on by itself. Those of a Blu-ray or a DVD, which are pictures, show too. Early or late? Press **Match to the sound** in their menu, and Bloodstream listens to the 20 seconds before and after, finds what is said there in the subtitles, and moves them to where they belong. Or move them yourself, a tenth of a second at a time, in the menu or with `[` and `]`.
 - **Subtitles as large as you like:** four sizes, in their menu and in **Settings**.
 - **None in your language?** Bloodstream can make them: choose **Make subtitles** or **Make them in English** in the menu. It listens to the film on your computer, a minute or so ahead of you, and keeps what it wrote for the next time. It is quick, but not perfect: words can be wrong, and music can come out as words.
 - **Sound.** Choose the language, and see what sort each one is, such as Dolby Digital or TrueHD.
@@ -239,6 +240,7 @@ On Linux, Ctrl takes the place of Command. The rest of the keys, and why each pa
 | Sound | AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus, FLAC, MP3, MP2 | Vorbis |
 | Subtitles | SRT and WebVTT files, text inside a film (ASS and SSA as plain text), and the pictures of a Blu-ray or a DVD in an MKV | Pictures from television broadcasts (DVB) |
 | Subtitles it makes | Of an MKV or WebM with AAC, Dolby Digital, Dolby Digital Plus, DTS, Dolby TrueHD, Opus or MP3 sound | Of an MP4 that plays as it is, of FLAC or Vorbis sound, and on a television |
+| Subtitles matched to the sound | Of an MP4, MKV or WebM with one of those sounds, in the language that is spoken | Of FLAC or Vorbis sound, of a film from a plain web address, those that are pictures, on a television, and before macOS 26 |
 | File | MP4, M4V, MOV, MKV, WebM | AVI, WMV, MPEG and TS files, disc images |
 
 - An MP4 plays as it is. An MKV is repacked while it plays, which takes nothing away from it.
@@ -270,6 +272,7 @@ Bloodstream has no account and no tracking. Your library, your settings and what
 
 - **To the add-ons that are on:** what you search for, the id of each title whose page you open, and the ids of the shows you follow, at most 30 of them and each at most twice a day, to know of new episodes. That is how they know what to answer.
 - **To the other people who have a film,** while it is fetched: your IP address, and the pieces of the film that you have. Anyone in that group can see the address. Use a VPN if you do not want that, and choose it in **Settings**, so that nothing is fetched while it is off.
+- **To Apple,** the first time you match subtitles in a language: macOS fetches its own speech model for it. What it hears stays on your Mac.
 - **To Hugging Face,** the first time you make subtitles: Bloodstream fetches what it listens with from there, once, 78 MB. What it hears stays on your computer.
 - **To a friend you watch with,** if you send an invite: the film, your address in your home network, and whether you play, pause or jump, and where. It is encrypted. The others who fetch the film can only see that you watch with somebody.
 - **To your television,** if you send a film to one. Your Mac opens a door for it to that one film, at a secret address, and shuts it when the film is over there.

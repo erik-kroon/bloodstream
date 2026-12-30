@@ -1,0 +1,119 @@
+/// Subtitles that come too soon or too late are matched to the sound when somebody asks for it: a worker has macOS write down what is said
+/// around the place where the film is, and looks for that in them. See `overhearing.blood` for how, and `fit` in `words` for the looking.
+namespace bloodstream
+
+/// How it goes: which one is out, or 0, since when, and whether the person was told why it takes long.
+@derive(Copy, Eq)
+pub struct Matching { pub round: u64 = 0, pub since: u64 = 0, pub told: bool = false }
+
+/// What is matched: the film `key` around `at` seconds of it, and its subtitles, which are the track `track` inside it or these `lines`.
+@derive(Eq)
+pub struct MatchOrder {
+    pub key: str
+    pub at: f64
+    pub track: Option<u64> = .None
+    pub lines: Vec<bloodstream.media.Line> = []
+    /// What is spoken, as "eng".
+    pub language: str = ""
+    pub try_number: u64 = 0
+    pub round: u64 = 0
+}
+
+/// What came of it: how much later the subtitles belong than their file says, or why nobody can tell, for the person to read.
+@derive(Eq)
+pub enum Matched { By(f64), Not(str) }
+
+/// How far the subtitles can be moved.
+pub const MOST_SHIFT: f64 = 60.0
+/// One step of moving them by hand, in seconds.
+pub const SHIFT_STEP: f64 = 0.1
+/// Listening takes a second or two once the film is here. When it takes so much longer, macOS may be fetching what it listens with.
+priv const LONG_NS: u64 = LISTENS_NS + 3_000_000_000
+
+/// Whether the menu offers to match the subtitles that are on: they are text of somebody else's, over a film whose sound can be listened to.
+pub fn App.can_match_words(a: App) -> bool {
+    a.can.overhear && a.is_watching() && a.watch[0].stage is .Playing && !a.watch[0].is_live() && a.watch[0].playable is .Some(p) && (p.listens || p.aside) && (a.watch[0].captions is .Inside(_) | .Outside(_)) && !a.has_pictures_on()
+}
+
+/// Has them matched where the film is now.
+pub fn App.match_words(mut a: App) {
+    if !a.can_match_words() || a.watch[0].matching.round != 0 { return }
+    let w = a.watch[0].clone_for_matching()
+    if w.track is .None && w.lines.is_empty() { a.tell("The subtitles are not here yet. Try again in a moment."); return }
+    let (written, spoken) = a.languages_on()
+    if is_known(written) && is_known(spoken) && !bloodstream.relay.same_language(written, spoken) {
+        a.tell("The film is in ${language_name(spoken)} and these subtitles are in ${language_name(written)}. Only words in the same language can be matched.")
+        return
+    }
+    a.rounds += 1
+    a.watch[0].matching = Matching { round: a.rounds, since: a.now }
+    a.jobs.push(.Match(MatchOrder { round: a.rounds, language: if is_known(written) { written } else if is_known(spoken) { spoken } else { a.wants_sound() }, ..w }))
+}
+
+/// The film, its place and its subtitles.
+priv fn Watching.clone_for_matching(w: Watching) -> MatchOrder {
+    let key = match w.playable { .Some(p) => p.key.clone(), .None => "" }
+    match w.captions {
+        .Inside(n) => MatchOrder { key, at: w.time, track: .Some(n), try_number: w.try_number }
+        _ => MatchOrder { key, at: w.time, lines: w.lines.clone(), try_number: w.try_number }
+    }
+}
+
+/// The language of the subtitles that are on, and the one that is spoken, as the files say.
+priv fn App.languages_on(a: App) -> (str, str) {
+    let w = a.watch[0]
+    let written = match w.captions { .Outside(i) => if i < w.offered.len() { w.offered[i].language.clone() } else { "" }, _ => match w.inside_on() { .Some(c) => c.language.clone(), .None => "" } }
+    let .Some(p) = w.playable else { return (written, "") }
+    (written, match p.sounds.find_index({ c => c.number == p.sound }) { .Some(i) => p.sounds[i].language.clone(), .None => "" })
+}
+
+priv fn is_known(language: str) -> bool { bloodstream.relay.same_language(language, language) }
+
+/// What came of it. When the person chose other subtitles meanwhile, it is not about those.
+pub fn App.take_matched(mut a: App, round: u64, what: Matched) {
+    if !a.is_watching() || round == 0 || a.watch[0].matching.round != round { return }
+    a.watch[0].matching = Matching {}
+    match what {
+        .By(by) => {
+            let before = a.watch[0].shift
+            a.move_words(by)
+            a.tell(if a.watch[0].shift == before { "The subtitles fit the sound already." } else { "Matched to the sound. ${shift_words(a.watch[0].shift)}." })
+        }
+        .Not(why) => if !why.is_empty() { a.tell(why) }
+    }
+}
+
+/// Says once why it takes long.
+pub fn App.tend_matching(mut a: App) {
+    if !a.is_watching() || a.watch[0].matching.round == 0 || a.watch[0].matching.told || a.now < a.watch[0].matching.since + LONG_NS { return }
+    a.watch[0].matching.told = true
+    a.tell("Still listening. The first time in a language, macOS fetches what it listens with, and that can take some minutes.")
+}
+
+// ---- by hand
+
+/// Moves the subtitles, and says where they are now.
+pub fn App.shift_words(mut a: App, by: f64) {
+    if !a.is_watching() || a.watch[0].captions == .Off { return }
+    a.move_words(a.watch[0].shift + by)
+    a.tell(shift_words(a.watch[0].shift))
+}
+
+/// Has them come `to` seconds later than their file says.
+priv fn App.move_words(mut a: App, to: f64) {
+    // In whole hundredths, so that many small steps do not go astray.
+    a.watch[0].shift = std.f64.clamp((to * 100.0).round() / 100.0, -MOST_SHIFT, MOST_SHIFT)
+    a.change_words_there(true)
+}
+
+/// "Subtitles 0.7 s later".
+priv fn shift_words(shift: f64) -> str { let far = shift_far(shift); if far.is_empty() { "Subtitles as they were" } else { "Subtitles $far" } }
+
+/// "0.7 s later", or "" where they are as their file says.
+pub fn shift_far(shift: f64) -> str {
+    let hundredths = (shift.abs() * 100.0).round().to_u64()
+    if hundredths == 0 { return "" }
+    let (whole, rest) = (hundredths / 100, hundredths % 100)
+    let part = if rest == 0 { "" } else if rest % 10 == 0 { ".${rest / 10}" } else if rest < 10 { ".0$rest" } else { ".$rest" }
+    "$whole$part s ${if shift > 0.0 { "later" } else { "sooner" }}"
+}

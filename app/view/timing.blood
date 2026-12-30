@@ -1,0 +1,40 @@
+/// When the subtitles come: under their list one moves them by a tenth of a second, or has them matched to the sound.
+namespace bloodstream
+
+/// How high the row for moving them is, with the room above it.
+priv const TIMING_H: f32 = ROW_H + 12.0
+priv const SHIFT_W: f32 = 34.0
+
+/// How high the rows are, for the list above them to leave that room.
+priv fn timing_height(a: App, w: Watching) -> f32 { if w.captions == .Off { 0.0 } else if a.can_match_words() { TIMING_H + ROW_H } else { TIMING_H } }
+
+priv fn timing_rows(a: App, w: Watching, mut v: ui.View<Msg>) {
+    if w.captions == .Off { return }
+    v.row("timing", ui.Box { h: .Fixed { pt: TIMING_H }, gap: 2.0, align: .Center, pad: ui.Insets { left: 12.0, top: 12.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.text("name", "Timing", v.style(ui.Style { color: .Some(CINEMA.faint), font: font(12.0, ui.FACE_SEMIBOLD) }))
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        shift_button(a, mut v, ("sooner", "−"), -SHIFT_STEP)
+        let far = shift_far(w.shift)
+        v.row("now", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: ROW_H }, align: .Center, justify: .Center }) { mut v => v.text("far", if far.is_empty() { "As they are" } else { far }, v.style(ui.Style { color: .Some(if far.is_empty() { CINEMA.faint } else { CINEMA.text }), font: SMALL })) }
+        shift_button(a, mut v, ("later", "+"), SHIFT_STEP)
+    }
+    if !a.can_match_words() { return }
+    let busy = w.matching.round != 0
+    v.row("match", ui.Box { h: .Fixed { pt: ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: menu_row(mut v, a.cinema().lights(v, "match")) }) { mut v =>
+        v.on_click(.MatchWords)
+        if busy { ui.kit.spinner(mut v, "turning", 13.0, CINEMA.soft) } else { v.spacer("off", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
+        line(mut v, "label", if busy { "Listening to the film…" } else { "Match to the sound" }, (NAME, if busy { CINEMA.soft } else { CINEMA.text }), MENU_W - 44.0)
+    }
+}
+
+/// Moves the subtitles by one step. It stays open, since one step is seldom enough.
+priv fn shift_button(a: App, mut v: ui.View<Msg>, words: (str, str), by: f64) {
+    let ink = a.cinema()
+    let lit = ink.lights(v, words.0)
+    let look = v.style(ui.Style { radius: 8.0, bg: .Some(ink.ground(lit, CINEMA.lifted, CINEMA.chosen)) })
+    v.row(words.0, ui.Box { w: .Fixed { pt: SHIFT_W }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(.ShiftWords(by))
+        v.describe(ui.SELECTABLE, "")
+        v.text("sign", words.1, v.style(ui.Style { color: .Some(ink.words(lit, CINEMA.text)), font: font(16.0, ui.FACE_SEMIBOLD) }))
+    }
+}
