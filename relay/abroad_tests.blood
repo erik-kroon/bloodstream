@@ -51,3 +51,32 @@ test "the subtitles go to a television part by part, moved as somebody moved the
         assert said[4].contains("WEBVTT") && !said[4].contains("-->") && said[5].starts_with("HTTP/1.1 503")
     }
 }
+
+test "a television gets through beside silent callers, and needs the new address after the door reopens" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodstream.engine.Sockets, bloodstream.sound.Codecs } {
+        let dir = std.test.TempDir.new_in("/tmp", "bs")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let engine = silent_engine(dir.path())?
+        defer std.sys.Net.close_quiet(move engine)
+        let (r, listener) = Relay.open(bloodstream.engine.Engine.at(dir.path()))?
+        defer r.release()
+        defer std.sys.Net.close_quiet(move listener)
+        r.films.with_mutex { mut all => all.push(Film { key: "k-tv", ..subtitled() }) }
+        let tv = Guest { ip: "127.0.0.1" }
+        let answered = r.serve_while(listener) { =>
+            let .Some(at) = r.open_door("k-tv", .None, tv) else { return false }
+            let quiet: Vec<std.os.Fd> = Vec.new_linear()
+            for _ in 1..GUESTS { if move knock(at.port) is .Ok(fd) { quiet.push_linear(move fd) } }
+            let first = ask_relay(at.port, "GET ${at.path} HTTP/1.1\r\n\r\n", 2_000_000_000)
+            let all = quiet.len() == GUESTS - 1
+            quiet.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+            r.shut_door()
+            let .Some(next) = r.open_door("k-tv", .None, tv) else { return false }
+            let old = ask_relay(next.port, "GET ${at.path} HTTP/1.1\r\n\r\n", 2_000_000_000)
+            let again = ask_relay(next.port, "GET ${next.path} HTTP/1.1\r\n\r\n", 2_000_000_000)
+            all && first.starts_with("HTTP/1.1 200") && old.starts_with("HTTP/1.1 404") && again.starts_with("HTTP/1.1 200")
+        }
+        assert answered
+        assert r.open_door("k-tv", .None, tv) is .None
+    }
+}

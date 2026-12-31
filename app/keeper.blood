@@ -24,7 +24,7 @@ priv const TRIM_EVERY_NS: u64 = 300_000_000_000
 priv const ANSWER_NS: u64 = 20_000_000_000
 
 /// Keeps the engine until `hands` says stop. Tells the window through `out` whenever it comes or goes.
-pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs { Ignition, bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs { Ignition, bloodstream.engine.Sockets, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Poll, std.os.Libc } {
     let e = tools.engine
     // An engine that answers in our home before we started one was left by a Bloodstream that did not end well. Nobody else
     // can have our home, since a second Bloodstream does not get this far.
@@ -41,13 +41,15 @@ pub fn keep_engine(tools: Tools, hands: Hands, out: std.sync.Sink<Done>) needs {
             tell(out, tools.bell, .Trouble("Bloodstream could not start the part that fetches films. Is the disk full?"))
             return
         }
+        let exit = EngineExit.watch(child.pid())
+        defer exit.close()
         let since = std.sys.Clock.now()
         let up = false
         let up_since: u64 = 0
         let open: Option<bool> = .None
         // Waits for it to answer, or to end, or for the end of everything. Once it answers, it looks once a second, and tends the
         // torrents each time.
-        while !hands.is_stopping() && hands.tunnel() == through && (try child.wait_within(if up { 1_000_000_000 } else { 100_000_000 })) is .Ok(.None) {
+        while !hands.is_stopping() && hands.tunnel() == through && exit.running(mut child, if up { 1_000_000_000 } else { 100_000_000 }) {
             if !up && e.is_up() {
                 up = true
                 up_since = std.sys.Clock.now()

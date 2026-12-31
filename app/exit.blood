@@ -1,0 +1,51 @@
+/// How the keeper hears that its engine ended, without looking every 20 ms while nothing happens.
+namespace bloodstream
+
+/// On macOS the kernel makes a queue readable when this child exits. Elsewhere use the usual wait.
+struct EngineExit {
+    fd: i32 = -1
+    poll: Vec<std.sys.Poller> = []
+    seen: Vec<std.sys.PollEvent> = []
+}
+
+priv const EVFILT_PROC: i16 = -5
+priv const NOTE_EXIT: u32 = 0x80000000
+
+fn EngineExit.watch(pid: u32) -> EngineExit needs { std.os.Libc, std.sys.Poll } {
+    if !(std.os.target() is .MacOs) { return EngineExit {} }
+    if pid == 0 { return EngineExit {} }
+    let fd: i32 = provide { std.os.KqueueSys } { std.os.KqueueSys.kqueue() ?? -1 }
+    if fd < 0 { return EngineExit {} }
+    let change = std.os.Kevent64 { ident: pid.to_u64(), filter: EVFILT_PROC, flags: std.os.EV_ADD | std.os.EV_ONESHOT, fflags: NOTE_EXIT, udata: 0 }
+    let reply = std.os.Kevent64.zero()
+    if (try std.sys.close_on_exec(fd)).is_ok() {
+        let errors: i32 = provide { std.os.KqueueSys } { std.os.KqueueSys.kevent64_one(fd, change, 1, mut reply, 1, std.os.KEVENT_FLAG_ERROR_EVENTS, .None) ?? -1 }
+        if errors == 0 && (try std.sys.Poll.open()) is .Ok(p) {
+            if (try std.sys.Poll.register(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok() {
+                return EngineExit { fd, poll: [p] }
+            }
+            let _closed = (try std.sys.Poll.close(mut p)).is_ok()
+        }
+    }
+    std.sys.close_raw(fd)
+    EngineExit {}
+}
+
+/// The child alone says whether it ended. Ask once after registering in case it already had.
+/// An early wake or a failed watch leaves the usual wait just the time that is left.
+fn EngineExit.running(mut exit: EngineExit, mut child: std.sys.IoChild, ns: u64) -> bool needs { std.sys.Poll, std.sys.Clock } {
+    let left = ns
+    if !exit.poll.is_empty() {
+        if !((try child.try_wait()) is .Ok(.None)) { return false }
+        let start = std.sys.Clock.now()
+        exit.seen.clear()
+        let _waited = (try std.sys.Poll.wait(mut exit.poll[0], mut exit.seen, .Some(ns))).is_ok()
+        left = ns.saturating_sub(std.sys.Clock.now() - start)
+    }
+    (try child.wait_within(left)) is .Ok(.None)
+}
+
+fn EngineExit.close(move exit: EngineExit) needs { std.sys.Poll, std.os.Libc } {
+    if !exit.poll.is_empty() { let _closed = (try std.sys.Poll.close(mut exit.poll[0])).is_ok() }
+    std.sys.close_raw(exit.fd)
+}
