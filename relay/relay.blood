@@ -66,7 +66,7 @@ pub fn Relay.release(move r: Relay) {
     Shared.release_atomic(move stopping)
     Shared.release_mutex(move notes)
     Shared.release_mutex(move streams)
-    Shared.release_mutex(move door)
+    Shared.release_mutex_with(move door, { move d => Door.release(move d) })
 }
 
 /// Looks at a file, and says how to play it. It waits for what says what is in the file, and for nothing else: the beginning,
@@ -134,21 +134,28 @@ pub fn Relay.caption(r: Relay, key: str, track: u64, time: f64) -> str {
 
 /// Answers the player until `stop`.
 pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks, bloodstream.sound.Codecs } {
+    // Only one worker needs to wait for a new caller on each socket. Answer outside
+    // the lock so a long stream never holds up the next request.
+    let local = Mutex.new<()>(())
+    let guests = Mutex.new<()>(())
     // One more than the workers: the keeper, which fetches what a person who steps back a little will want.
     std.tasks.parallel_for(WORKERS + 1 + GUESTS) { i =>
         if i == WORKERS { r.keep_behind() }
-        if i > WORKERS { r.serve_guests() }
+        if i > WORKERS { r.serve_guests(guests) }
         while i < WORKERS && !r.is_stopping() {
-            let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(listener)
-            match move came {
-                .Ok(caller) => {
-                    if !r.is_stopping() { r.answer(caller) }
-                    std.sys.Net.close_quiet(move caller)
-                }
-                .Err(_) => {}
+            let came: Option<std.os.Fd> = local.with { mut _turn =>
+                if r.is_stopping() { return .None }
+                (try std.sys.Net.accept(listener)).ok()
+            }
+            if move came is .Some(caller) {
+                if !r.is_stopping() { r.answer(caller) }
+                std.sys.Net.close_quiet(move caller)
             }
         }
     }
+    r.door.with_mutex { mut d => d.close_socket() }
+    let _ = Mutex.into_inner(move guests)
+    let _ = Mutex.into_inner(move local)
 }
 
 /// Answers the player on other threads while `meanwhile` runs on this one, which may be the main thread that the player needs.
@@ -179,18 +186,19 @@ pub fn Relay.serve_while<T>(r: Relay, listener: std.os.Fd, meanwhile: () -> T) -
     Shared.release_atomic(move stopping)
     Shared.release_mutex(move notes)
     Shared.release_mutex(move streams)
-    Shared.release_mutex(move door)
+    Shared.release_mutex_with(move door, { move d => Door.release(move d) })
     out
 }
 
 fn Relay.is_stopping(r: Relay) -> bool { r.stopping.with { s => s.load(.Acquire) } }
 
-/// Ends `serve`. Each worker waits for a caller, so each gets one.
+/// Ends `serve`. One knock wakes the worker in accept. Everyone else sees the stop flag before entering.
 pub fn Relay.stop(r: Relay) needs { std.sys.Net } {
     r.stopping.with { s => s.store(true, .Release) }
+    r.door.with_mutex { mut d => d.opened.with { flag => flag.notify_all() } }
     for _ in 0..WORKERS {
         let knock: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, r.port), .None)
-        if move knock is .Ok(fd) { std.sys.Net.close_quiet(move fd) }
+        if move knock is .Ok(fd) { std.sys.Net.close_quiet(move fd); break }
     }
 }
 

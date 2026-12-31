@@ -16,14 +16,15 @@ pub struct Address { pub port: u16, pub path: str }
 @derive(Eq)
 pub struct Guest { pub ip: str = "", pub airplay: bool = false }
 
-struct Door {
+linear struct Door {
+    /// One signal for each time the door is shut. The worker waits outside the lock.
+    opened: Shared<std.sync.WaitFlag> = Shared.new(std.sync.WaitFlag.new())
     /// The socket, or less than 0. It is closed once the door is shut and nobody holds it any more.
     fd: i32 = -1
     port: u16 = 0
     /// Whether it leads only to this Mac itself.
     near: bool = false
     open: bool = false
-    holds: u64 = 0
     secret: str = ""
     /// The film that it leads to.
     key: str = ""
@@ -44,8 +45,6 @@ pub const DOOR: u16 = if std.os.macos() { 0 } else { 47_810 }
 const GUESTS: u64 = 12
 /// How long a guest waits at the door before it looks whether that is still open.
 priv const AT_THE_DOOR_NS: u64 = 250_000_000
-/// How often it looks whether there is a door.
-priv const CLOSED_MS: i64 = 500
 
 /// Opens the door to the film `key`, which `prepare` got ready, for the television `to`. One on this Mac, as for a trial, needs nothing that
 /// the network can see. The address before this one leads nowhere any more.
@@ -54,7 +53,7 @@ pub fn Relay.open_door(r: Relay, key: str, caption: Option<Caption>, to: Guest) 
     let near = to.ip.starts_with("127.")
     let offered = r.films.with_mutex { mut all => all.any({ f => f.key == key && f.surround() is .Some(_) }) }
     r.door.with_mutex { mut d =>
-        if d.fd >= 0 && d.near != near { return .None }
+        if r.is_stopping() || (d.fd >= 0 && d.near != near) { return .None }
         if d.fd < 0 {
             let .Some(listener) = move new_door(near) else { return .None }
             let port: Option<u16> = try std.sys.Net.local_port(listener)
@@ -64,6 +63,7 @@ pub fn Relay.open_door(r: Relay, key: str, caption: Option<Caption>, to: Guest) 
             d.near = near
             d.fd = std.os.into_raw(move listener)
         }
+        d.opened.with { flag => flag.notify_all() }
         d.open = true
         d.secret = secret.clone()
         d.key = key.clone()
@@ -85,32 +85,57 @@ priv fn new_door(near: bool) -> Option<std.os.Fd> needs { std.sys.Net } {
 }
 
 /// Shuts it. Nothing of this Mac can be reached from the network after that.
-pub fn Relay.shut_door(r: Relay) { r.door.with_mutex { mut d => d.open = false; d.key = ""; d.secret = ""; d.caption = .None } }
+pub fn Relay.shut_door(r: Relay) {
+    r.door.with_mutex { mut d =>
+        if !d.open { return }
+        d.open = false
+        d.key = ""
+        d.secret = ""
+        d.caption = .None
+        Shared.release(std.mem.replace(mut d.opened, Shared.new(std.sync.WaitFlag.new())))
+    }
+}
+
+fn Door.release(move d: Door) {
+    let Door { opened, .. } = move d
+    Shared.release(move opened)
+}
 
 /// Whether a television came for the film since the door was opened.
 pub fn Relay.was_visited(r: Relay) -> bool { r.door.with_mutex { mut d => d.came } }
 
 /// Answers who comes to the door, while there is one, until the relay stops.
-fn Relay.serve_guests(r: Relay) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock, bloodstream.sound.Codecs } {
+fn Relay.serve_guests(r: Relay, turn: Mutex<()>) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {
     while !r.is_stopping() {
-        let fd = r.door.with_mutex { mut d =>
-            if d.open { d.holds += 1; return d.fd }
-            if d.fd >= 0 && d.holds == 0 { std.sys.Net.close_quiet(std.os.from_raw(d.fd)); d.fd = -1 }
-            -1
+        let came: Option<std.os.Fd> = turn.with { mut _turn =>
+            if r.is_stopping() { return .None }
+            let (fd, wait): (i32, Option<Shared<std.sync.WaitFlag>>) = r.door.with_mutex { mut d =>
+                if d.open { return (d.fd, .None) }
+                d.close_socket()
+                (-1i32, .Some(d.opened.share()))
+            }
+            if move wait is .Some(opened) {
+                if !r.is_stopping() { let _ = opened.with { flag => flag.wait_cancel(.None) } }
+                Shared.release(move opened)
+                return .None
+            }
+            let listener = std.os.from_raw(fd)
+            let until = std.perf.now_ns() + AT_THE_DOOR_NS
+            let came: Option<std.os.Fd> = if bloodstream.engine.ready(listener, { => !r.is_stopping() && std.perf.now_ns() < until }) { (try std.sys.Net.accept_nonblocking(listener)).ok() } else { .None }
+            let _ = std.os.into_raw(move listener)
+            move came
         }
-        if fd < 0 { std.time.sleep(std.time.millis(CLOSED_MS)); continue }
-        let listener = std.os.from_raw(fd)
-        let until = std.perf.now_ns() + AT_THE_DOOR_NS
-        let came: Option<std.os.Fd> = if bloodstream.engine.ready(listener, { => !r.is_stopping() && std.perf.now_ns() < until }) { (try std.sys.Net.accept_nonblocking(listener)).ok() } else { .None }
-        let _ = std.os.into_raw(move listener)
-        r.door.with_mutex { mut d => d.holds -= 1 }
         if move came is .Some(caller) {
             if (try std.sys.Net.set_nonblocking(caller, false)).is_ok() { r.answer_guest(caller) }
             std.sys.Net.close_quiet(move caller)
         }
     }
-    // The last of them closes it.
-    r.door.with_mutex { mut d => if d.fd >= 0 && d.holds == 0 { std.sys.Net.close_quiet(std.os.from_raw(d.fd)); d.fd = -1; d.open = false } }
+}
+
+/// Only the worker waiting for a guest, or the relay after all its workers have ended, may close the socket.
+fn Door.close_socket(mut d: Door) needs { std.sys.Net } {
+    if d.fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(d.fd)); d.fd = -1 }
+    d.open = false
 }
 
 priv fn Relay.answer_guest(r: Relay, caller: std.os.Fd) needs { bloodstream.engine.Sockets, std.sys.Net, std.sys.Poll, bloodstream.sound.Codecs } {

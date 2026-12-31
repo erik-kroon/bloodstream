@@ -1,0 +1,31 @@
+/// A child that ends between two visits to the keeper is heard at once.
+namespace bloodstream
+
+test "the keeper hears the child end before the next visit" {
+    provide { std.sys.Host, std.os.Libc } {
+        let child = std.sys.spawn_io(std.sys.Command { args: ["0.4"], ..std.sys.command("/bin/sleep") }, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        defer child.abort()
+        let exit = EngineExit.watch(child.pid())
+        defer exit.close()
+        if std.os.target() is .MacOs { assert !exit.poll.is_empty() }
+        let from = std.sys.Clock.now()
+        assert !exit.running(mut child, 3_000_000_000)
+        assert std.sys.Clock.now() - from < 2_000_000_000
+    }
+}
+
+test "the keeper also hears a child that already ended or has no watch" {
+    provide { std.sys.Host, std.os.Libc } {
+        let child = std.sys.spawn_io(std.sys.command("/bin/cat"), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        defer child.abort()
+        let plain = EngineExit {}
+        defer plain.close()
+        let exit = EngineExit.watch(child.pid())
+        defer exit.close()
+        assert plain.running(mut child, 10_000_000)
+        assert exit.running(mut child, 10_000_000)
+        child.close_stdin()
+        assert !plain.running(mut child, 2_000_000_000)
+        assert !exit.running(mut child, 2_000_000_000)
+    }
+}
